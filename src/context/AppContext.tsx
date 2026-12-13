@@ -7,116 +7,18 @@ import React, {
   useMemo,
   useCallback,
 } from "react"
-import { Language, ThemeOption, User, Room, Booking, BookingAttachmentUpload } from "../types"
-import { getTranslation, translations, toLocalDateStr } from "../constants/translations"
+import {
+  Language,
+  ThemeOption,
+  ToastType,
+  User,
+  Room,
+  Booking,
+  BookingAttachmentUpload,
+} from "../types"
+import { getTranslation, translations } from "../constants/translations"
 import * as api from "../services/api"
-import { API_URL, setUnauthorizedHandler } from "../services/api"
-
-// ─── Default Fallback Seed Data ────────────────────────────────────────────────
-
-const TODAY = toLocalDateStr(new Date())
-const TOMORROW = toLocalDateStr(new Date(Date.now() + 86400000))
-
-const DEFAULT_ROOMS: Room[] = [
-  {
-    id: "r1",
-    name: "ห้องประชุมเล็ก 1",
-    capacity: 15,
-    location: "อาคาร A ชั้น 1",
-    equipment: ["โปรเจคเตอร์", "กระดานไวท์บอร์ด"],
-    status: "available",
-  },
-  {
-    id: "r2",
-    name: "ห้องประชุมใหญ่",
-    capacity: 50,
-    location: "อาคาร A ชั้น 2",
-    equipment: ["โปรเจคเตอร์", "ไมโครโฟน", "จอภาพ", "ระบบเสียง"],
-    status: "available",
-  },
-]
-
-const DEFAULT_BOOKINGS: Booking[] = [
-  {
-    id: "b1",
-    roomId: "r2",
-    userId: "u2",
-    date: TODAY,
-    startTime: "09:00",
-    endTime: "11:30",
-    purpose: "ประชุมคณะกรรมการบริหารและแพทย์ประจำเดือน",
-    attendees: 35,
-    status: "approved",
-    createdAt: TODAY,
-  },
-  {
-    id: "b2",
-    roomId: "r1",
-    userId: "u3",
-    date: TODAY,
-    startTime: "13:00",
-    endTime: "15:00",
-    purpose: "ประชุมพัฒนาคุณภาพมาตรฐาน HA ทีมพยาบาล",
-    attendees: 12,
-    status: "pending",
-    createdAt: TODAY,
-  },
-  {
-    id: "b3",
-    roomId: "r1",
-    userId: "u4",
-    date: TOMORROW,
-    startTime: "10:00",
-    endTime: "12:00",
-    purpose: "อบรมระบบจ่ายยาและความปลอดภัยทางเภสัชกรรม",
-    attendees: 10,
-    status: "approved",
-    createdAt: TODAY,
-  },
-  {
-    id: "b4",
-    roomId: "r2",
-    userId: "u2",
-    date: TOMORROW,
-    startTime: "13:30",
-    endTime: "16:30",
-    purpose: "สัมมนาการดูแลผู้ป่วยฉุกเฉินประจำปี 2569",
-    attendees: 45,
-    status: "pending",
-    createdAt: TODAY,
-  },
-]
-
-const DEFAULT_USERS: User[] = [
-  {
-    id: "u1",
-    name: "นายแพทย์ ผู้ดูแลระบบ",
-    department: "ศูนย์คอมพิวเตอร์และสารสนเทศ",
-    role: "admin",
-    username: "Admin",
-  },
-  {
-    id: "u2",
-    name: "พว. สมศรี ใจดี",
-    department: "กลุ่มงานการพยาบาล",
-    role: "user",
-    username: "Test",
-  },
-  {
-    id: "u3",
-    name: "ภก. วินัย ชำนาญการ",
-    department: "กลุ่มงานเภสัชกรรม",
-    role: "user",
-    username: "Pharma",
-  },
-  {
-    id: "u4",
-    name: "นพ. กิตติพงษ์ สุขสวัสดิ์",
-    department: "กลุ่มงานศัลยศาสตร์",
-    role: "user",
-    username: "Doctor",
-  },
-]
+import { API_URL, getAuthHeaders, setUnauthorizedHandler } from "../services/api"
 
 // ─── Context Interface ────────────────────────────────────────────────────────
 
@@ -132,8 +34,10 @@ interface AppContextType {
   bookings: Booking[]
   users: User[]
   loading: boolean
+  sseConnected: boolean
   toast: string | null
-  showToast: (msg: string) => void
+  toastType: ToastType
+  showToast: (msg: string, type?: ToastType) => void
   refreshData: () => Promise<void>
   hasPendingUpdate: boolean
   dismissUpdate: () => Promise<void>
@@ -169,18 +73,39 @@ interface AppContextType {
     u: Partial<User> & { email: string; name: string },
   ) => Promise<void>
   handleDeleteUser: (id: string) => Promise<void>
-  handleRegisterUser: (u: { email: string; username?: string; name: string; password?: string }) => Promise<void>
-  handleUpdateProfile: (u: Partial<User> & { id: string }) => Promise<void>
+  handleRegisterUser: (u: {
+    email: string
+    username?: string
+    name: string
+    password?: string
+  }) => Promise<void>
+  handleUpdateProfile: (
+    u: Partial<User> & { id: string; currentPassword?: string },
+  ) => Promise<void>
   handleClearAllBookings: () => Promise<void>
 }
 
 const AppContext = createContext<AppContextType | null>(null)
 
+function isPendingDept(dept?: string | null): boolean {
+  return !dept || dept.trim() === "" || dept === "รอการตรวจสอบ" || dept === "-"
+}
+
+function formatErrorMessage(err: any, thFallback: string, enFallback: string, lang: Language): string {
+  const raw = err?.message || ""
+  if (raw.includes("Failed to fetch") || raw.includes("NetworkError")) {
+    return lang === "th"
+      ? "ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่"
+      : "Cannot connect to server. Please check your connection and try again."
+  }
+  return raw || (lang === "th" ? thFallback : enFallback)
+}
+
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
   const [language, setLanguageState] = useState<Language>(() => {
-    return localStorage.getItem("language") as Language || "th"
+    return (localStorage.getItem("language") as Language) || "th"
   })
 
   const [theme, setThemeState] = useState<ThemeOption>(() => {
@@ -194,10 +119,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   const [rooms, setRooms] = useState<Room[]>([])
   const [bookings, setBookings] = useState<Booking[]>([])
   const [users, setUsers] = useState<User[]>([])
-  // Set users in useEffect after fetch, not from local storage mock mix
 
   const [loading, setLoading] = useState(false)
+  const [sseConnected, setSseConnected] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
+  const [toastType, setToastType] = useState<ToastType>("success")
   const [hasPendingUpdate, setHasPendingUpdate] = useState(false)
   const [approvalVisible, setApprovalVisible] = useState(false)
 
@@ -217,17 +143,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     setCurrentUserState(user)
     if (!user) {
       api.logout()
+      setUsers([])
+      setSseConnected(false)
+      setHasPendingUpdate(false)
     }
   }
 
-  // ลงทะเบียน handler สำหรับ 401 unauthorized — logout ผ่าน React state
+  // Register handler for 401 unauthorized — logout via React state
   useEffect(() => {
     setUnauthorizedHandler(() => {
       setCurrentUserState(null)
+      setUsers([])
+      setSseConnected(false)
     })
   }, [])
 
-  // Security cleanup: ล้างข้อมูล offline login เดิม (เคยเก็บรหัสผ่านแบบ plaintext ไว้ใน localStorage)
+  // Security cleanup: purge legacy offline-mock data if present
   useEffect(() => {
     localStorage.removeItem("registered_users")
     if (localStorage.getItem("token") === "offline-mock") {
@@ -236,11 +167,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   }, [])
 
-  const showToast = useCallback((msg: string) => {
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const showToast = useCallback((msg: string, type: ToastType = "success") => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
+    setToastType(type)
     setToast(msg)
-    setTimeout(() => {
+    toastTimerRef.current = setTimeout(() => {
       setToast((prev) => (prev === msg ? null : prev))
-    }, 3500)
+    }, 4000)
   }, [])
 
   // Sync theme class to document
@@ -253,14 +187,46 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   }, [theme])
 
-  // Sync HTML lang attribute → controls native browser date/time picker language
+  // Sync HTML lang attribute
   useEffect(() => {
     document.documentElement.lang = language === "th" ? "th" : "en"
   }, [language])
 
-  // Public data fetcher — runs even when not logged in
+  // Refs for stable access inside SSE / polling closures
+  const currentUserRef = useRef(currentUser)
+  const languageRef = useRef(language)
+  const showToastRef = useRef(showToast)
+  const approvalNotifiedUserRef = useRef<string | null>(null)
+  const sseConnectedRef = useRef(false)
+
+  useEffect(() => {
+    currentUserRef.current = currentUser
+    if (!currentUser) {
+      approvalNotifiedUserRef.current = null
+    }
+  }, [currentUser])
+  useEffect(() => {
+    languageRef.current = language
+  }, [language])
+  useEffect(() => {
+    showToastRef.current = showToast
+  }, [showToast])
+
+  const triggerApprovalCelebration = useCallback((userId: string) => {
+    if (approvalNotifiedUserRef.current === userId) return
+    approvalNotifiedUserRef.current = userId
+    setApprovalVisible(true)
+    showToastRef.current(
+      languageRef.current === "th"
+        ? "🎉 บัญชีของคุณได้รับการอนุมัติแล้ว! สามารถจองห้องประชุมได้เลย"
+        : "🎉 Your account has been approved! You can now book meeting rooms.",
+      "success",
+    )
+  }, [])
+
+  // Public data fetcher — runs when logged out
   const refreshPublicData = useCallback(async () => {
-    if (currentUser) return // Logged in users get full data via refreshData, no need to merge public data
+    if (currentUserRef.current) return
     try {
       const [r, b] = await Promise.allSettled([
         api.fetchPublicRooms(),
@@ -275,37 +241,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     } catch (err) {
       console.warn("Public data fetch warning:", err)
     }
-  }, [currentUser])
-
-  const isPendingDept = (dept?: string | null) =>
-    !dept || dept.trim() === "" || dept === "รอการตรวจสอบ" || dept === "-"
-
-  // Refs for stable access inside SSE / polling closures without tearing down connections
-  const currentUserRef = useRef(currentUser)
-  const languageRef = useRef(language)
-  const showToastRef = useRef(showToast)
-  const approvalNotifiedUserRef = useRef<string | null>(null)
-  const sseConnectedRef = useRef(false)
-
-  useEffect(() => {
-    currentUserRef.current = currentUser
-    // Reset approval-notified marker when logging out or switching accounts
-    if (!currentUser) {
-      approvalNotifiedUserRef.current = null
-    }
-  }, [currentUser])
-  useEffect(() => { languageRef.current = language }, [language])
-  useEffect(() => { showToastRef.current = showToast }, [showToast])
-
-  const triggerApprovalCelebration = useCallback((userId: string) => {
-    if (approvalNotifiedUserRef.current === userId) return
-    approvalNotifiedUserRef.current = userId
-    setApprovalVisible(true)
-    showToastRef.current(
-      languageRef.current === "th"
-        ? "🎉 บัญชีของคุณได้รับการอนุมัติแล้ว! สามารถจองห้องประชุมได้เลย"
-        : "🎉 Your account has been approved! You can now book meeting rooms.",
-    )
   }, [])
 
   // Authenticated data fetcher — full data for logged-in users
@@ -329,6 +264,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       }
       if (u.status === "fulfilled" && Array.isArray(u.value)) {
         setUsers(u.value)
+      }
+      if (me.status === "rejected") {
+        const status = (me.reason as any)?.status
+        // If account was deleted (404) or token revoked (401), force logout cleanly
+        if (status === 404 || status === 401) {
+          api.logout()
+          setCurrentUserState(null)
+          setUsers([])
+          return
+        }
       }
       if (me.status === "fulfilled" && me.value && me.value.id) {
         let justApprovedId: string | null = null
@@ -364,18 +309,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         }
       }
     } catch (err) {
-      console.warn("API fetch warning, using existing cache:", err)
+      console.warn("API fetch warning:", err)
     } finally {
       setLoading(false)
     }
   }, [triggerApprovalCelebration])
 
-  // Always poll public data (even when not logged in)
+  // Poll public data when logged out
+  const isLoggedIn = Boolean(currentUser)
   useEffect(() => {
+    if (isLoggedIn) return
     refreshPublicData()
     const poll = setInterval(refreshPublicData, 15000)
     return () => clearInterval(poll)
-  }, [refreshPublicData])
+  }, [isLoggedIn, refreshPublicData])
 
   const currentUserId = currentUser?.id
   const currentUserRole = currentUser?.role
@@ -385,7 +332,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       isPendingDept(currentUser.department),
   )
 
-  // Real-time Fetch-based SSE (supports ngrok-skip-browser-warning header unlike native EventSource!)
+  // Authenticated Fetch-based SSE stream
   useEffect(() => {
     if (!currentUserId) return
     refreshData()
@@ -396,9 +343,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     let retryDelay = 2000
 
     const handleSsePayload = (payload: string) => {
+      // Structured JSON event (e.g. { type: "booking_created", actorId })
+      if (payload.startsWith("{")) {
+        try {
+          const parsed = JSON.parse(payload)
+          refreshData()
+          if (parsed.type === "booking_created" && parsed.actorId !== currentUserId) {
+            setHasPendingUpdate(true)
+          }
+          return
+        } catch {
+          // Fall through to plain string handling
+        }
+      }
+
       if (payload === "update") {
         refreshData()
-        setHasPendingUpdate(true)
       } else if (payload === "user_approved") {
         triggerApprovalCelebration(currentUserId)
         refreshData()
@@ -407,6 +367,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
           languageRef.current === "th"
             ? "⚠️ คำขอจองของคุณถูกยกเลิกอัตโนมัติ เนื่องจากผู้ดูแลระบบได้อนุมัติการจองในช่วงเวลาดังกล่าวให้ผู้จองท่านอื่นแล้ว"
             : "⚠️ Your booking request was automatically rejected because an admin approved another overlapping booking.",
+          "warning",
         )
         refreshData()
       }
@@ -414,6 +375,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
 
     const scheduleReconnect = () => {
       sseConnectedRef.current = false
+      setSseConnected(false)
       if (cancelled) return
       retryTimeout = setTimeout(() => {
         retryDelay = Math.min(retryDelay * 2, 20000)
@@ -425,15 +387,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       if (cancelled) return
       abortController = new AbortController()
       try {
-        const streamUrl = `${API_URL}/api/stream?userId=${encodeURIComponent(currentUserId)}`
-        const res = await fetch(streamUrl, {
+        const res = await fetch(`${API_URL}/api/stream`, {
           headers: {
             Accept: "text/event-stream",
-            "ngrok-skip-browser-warning": "true",
+            ...getAuthHeaders(),
           },
           cache: "no-store",
           signal: abortController.signal,
         })
+
+        if (res.status === 401) {
+          sseConnectedRef.current = false
+          setSseConnected(false)
+          return
+        }
 
         const contentType = res.headers.get("content-type") || ""
         if (!res.ok || !res.body || !contentType.includes("text/event-stream")) {
@@ -442,6 +409,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         }
 
         sseConnectedRef.current = true
+        setSseConnected(true)
         retryDelay = 2000
 
         const reader = res.body.getReader()
@@ -472,7 +440,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
 
     connect()
 
-    // Instant sync when user returns to this browser tab / unlocks phone
     const handleVisibilityOrFocus = () => {
       if (document.visibilityState === "visible") {
         refreshData()
@@ -484,6 +451,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     return () => {
       cancelled = true
       sseConnectedRef.current = false
+      setSseConnected(false)
       if (abortController) abortController.abort()
       if (retryTimeout) clearTimeout(retryTimeout)
       window.removeEventListener("focus", handleVisibilityOrFocus)
@@ -491,9 +459,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   }, [currentUserId, refreshData, triggerApprovalCelebration])
 
-  // Lightweight fallback polling:
-  // - Pending users: check every 8s while tab is visible so approval unlocks immediately even if SSE dropped
-  // - Admins: check every 15s while tab is visible if SSE is disconnected so new signups appear automatically
+  // Lightweight fallback polling when pending approval or when SSE is temporarily disconnected
   useEffect(() => {
     if (!currentUserId) return
     if (!isCurrentUserPending && currentUserRole !== "admin") return
@@ -509,7 +475,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     return () => clearInterval(timer)
   }, [currentUserId, currentUserRole, isCurrentUserPending, refreshData])
 
-  // Actions
+  // ─── Authoritative Backend-Backed Actions (Zero Fake-Success Offline Corruption) ───
+
   const handleBookingSubmit = async (data: {
     roomId: string
     date: string
@@ -526,165 +493,106 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     try {
       const created = await api.createBooking(data)
       setBookings((prev) => [created, ...prev])
-      showToast(t.toastBookingSuccess)
+      showToast(t.toastBookingSuccess, "success")
     } catch (err: any) {
-      // Fallback local mock if backend request failed
-      if (
-        err.message?.includes("Failed to fetch") ||
-        err.message?.includes("NetworkError")
-      ) {
-        const newB: Booking = {
-          id: "b" + Date.now(),
-          roomId: data.roomId,
-          userId: currentUser?.id || "u2",
-          date: data.date,
-          startTime: data.startTime,
-          endTime: data.endTime,
-          purpose: data.purpose,
-          attendees: data.attendees,
-          status: "pending",
-          chairman: data.chairman,
-          onlineMeeting: data.onlineMeeting,
-          contactPerson: data.contactPerson,
-          relatedLinks: data.relatedLinks || [],
-          attachments: (data.attachments || []).map((a, idx) => ({
-            id: `local_${Date.now()}_${idx}`,
-            name: a.name,
-            mimeType: a.mimeType,
-            size: a.size,
-            data: a.data,
-          })),
-          createdAt: TODAY,
-        }
-        setBookings((prev) => [newB, ...prev])
-        showToast(t.toastBookingSuccess)
-        return
-      }
-      throw err
+      const msg = formatErrorMessage(
+        err,
+        "ไม่สามารถส่งคำขอจองได้ กรุณาลองใหม่",
+        "Failed to submit booking request",
+        language,
+      )
+      showToast(msg, "error")
+      throw new Error(msg)
     }
   }
 
   const handleApprove = async (id: string) => {
     try {
       const res = await api.updateBookingStatus(id, "approved")
-      // Refresh จาก backend เพื่อให้เห็น auto-reject ของรายการที่ซ้อนทับ
       await refreshData()
       if (res.autoRejectedCount && res.autoRejectedCount > 0) {
         showToast(
           language === "th"
             ? `อนุมัติการจองเรียบร้อยแล้ว (ระบบยกเลิกคำขอที่ซ้อนทับอัตโนมัติ ${res.autoRejectedCount} รายการ)`
             : `Booking approved (${res.autoRejectedCount} overlapping request(s) auto-rejected)`,
+          "success",
         )
       } else {
-        showToast(t.toastApproveSuccess)
+        showToast(t.toastApproveSuccess, "success")
       }
     } catch (err: any) {
-      const isNetworkOffline =
-        err?.message?.includes("Failed to fetch") ||
-        err?.message?.includes("NetworkError")
-      if (!isNetworkOffline) {
-        showToast(
-          err?.message ||
-            (language === "th"
-              ? "ไม่สามารถอนุมัติการจองนี้ได้"
-              : "Failed to approve booking"),
-        )
-        await refreshData()
-        return
-      }
-      // Offline fallback — optimistic update + local auto-reject of overlapping pending bookings
-      const autoReason =
-        "ระบบยกเลิกอัตโนมัติ เนื่องจากผู้ดูแลระบบได้อนุมัติการจองในช่วงเวลาดังกล่าวให้ผู้จองท่านอื่นแล้ว"
-      setBookings((prev) => {
-        const target = prev.find((b) => b.id === id)
-        if (!target) return prev
-        const toMin = (tm: string) => {
-          const [h, m] = (tm || "00:00").slice(0, 5).split(":").map(Number)
-          return h * 60 + m
-        }
-        const tS = toMin(target.startTime)
-        const tE = toMin(target.endTime)
-        return prev.map((b) => {
-          if (b.id === id) return { ...b, status: "approved", rejectReason: null }
-          if (
-            b.status === "pending" &&
-            b.roomId === target.roomId &&
-            b.date === target.date &&
-            toMin(b.startTime) < tE &&
-            toMin(b.endTime) > tS
-          ) {
-            return { ...b, status: "rejected", rejectReason: autoReason }
-          }
-          return b
-        })
-      })
-      showToast(t.toastApproveSuccess)
+      showToast(
+        formatErrorMessage(
+          err,
+          "ไม่สามารถอนุมัติการจองนี้ได้",
+          "Failed to approve booking",
+          language,
+        ),
+        "error",
+      )
+      await refreshData()
     }
   }
 
   const handleReject = async (id: string, reason?: string) => {
     try {
       await api.updateBookingStatus(id, "rejected", reason)
-      // Refresh เพื่อ sync สถานะล่าสุดจาก backend
       await refreshData()
-      showToast(t.toastRejectSuccess)
+      showToast(t.toastRejectSuccess, "success")
     } catch (err: any) {
-      const isNetworkOffline =
-        err?.message?.includes("Failed to fetch") ||
-        err?.message?.includes("NetworkError")
-      if (!isNetworkOffline) {
-        showToast(
-          err?.message ||
-            (language === "th"
-              ? "ไม่สามารถปฏิเสธการจองนี้ได้"
-              : "Failed to reject booking"),
-        )
-        await refreshData()
-        return
-      }
-      // Offline fallback — optimistic update
-      setBookings((prev) =>
-        prev.map((b) =>
-          b.id === id
-            ? { ...b, status: "rejected", rejectReason: reason || null }
-            : b,
+      showToast(
+        formatErrorMessage(
+          err,
+          "ไม่สามารถปฏิเสธการจองนี้ได้",
+          "Failed to reject booking",
+          language,
         ),
+        "error",
       )
-      showToast(t.toastRejectSuccess)
+      await refreshData()
     }
   }
 
   const handleCancel = async (id: string) => {
     try {
       await api.updateBookingStatus(id, "cancelled")
+      setBookings((prev) =>
+        prev.map((b) => (b.id === id ? { ...b, status: "cancelled" } : b)),
+      )
+      showToast(t.toastCancelSuccess, "success")
     } catch (err: any) {
-      const isNetworkOffline =
-        err?.message?.includes("Failed to fetch") ||
-        err?.message?.includes("NetworkError")
-      if (!isNetworkOffline) {
-        showToast(
-          err?.message ||
-            (language === "th"
-              ? "ไม่สามารถยกเลิกการจองนี้ได้"
-              : "Cannot cancel this booking"),
-        )
-        return
-      }
+      showToast(
+        formatErrorMessage(
+          err,
+          "ไม่สามารถยกเลิกการจองนี้ได้",
+          "Cannot cancel this booking",
+          language,
+        ),
+        "error",
+      )
+      await refreshData()
     }
-    setBookings((prev) =>
-      prev.map((b) => (b.id === id ? { ...b, status: "cancelled" } : b)),
-    )
-    showToast(t.toastCancelSuccess)
   }
 
   const handleDeleteBooking = async (id: string) => {
     try {
       await api.deleteBooking(id)
-    } catch {
-      // Offline fallback
+      setBookings((prev) => prev.filter((b) => b.id !== id))
+      showToast(
+        language === "th" ? "ลบการจองเรียบร้อยแล้ว" : "Booking deleted",
+        "success",
+      )
+    } catch (err: any) {
+      showToast(
+        formatErrorMessage(
+          err,
+          "ลบการจองไม่สำเร็จ กรุณาลองใหม่",
+          "Failed to delete booking",
+          language,
+        ),
+        "error",
+      )
     }
-    setBookings((prev) => prev.filter((b) => b.id !== id))
-    showToast(language === 'th' ? 'ลบการจองเรียบร้อยแล้ว' : 'Booking deleted')
   }
 
   const handleUpdateBooking = async (
@@ -694,42 +602,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       removeAttachmentIds?: string[]
     },
   ) => {
-    let updatedAttachments: Booking["attachments"] | undefined
     try {
       const res = await api.updateBookingDetails(id, data)
-      updatedAttachments = res.attachments
+      const { newAttachments: _n, removeAttachmentIds: _r, ...bookingPatch } = data
+      setBookings((prev) =>
+        prev.map((b) =>
+          b.id === id
+            ? {
+                ...b,
+                ...bookingPatch,
+                ...(res.attachments !== undefined ? { attachments: res.attachments } : {}),
+              }
+            : b,
+        ),
+      )
+      showToast(
+        language === "th"
+          ? "บันทึกข้อมูลการจองเรียบร้อย"
+          : "Booking updated successfully",
+        "success",
+      )
     } catch (err: any) {
-      if (
-        !err?.message?.includes("Failed to fetch") &&
-        !err?.message?.includes("NetworkError")
-      ) {
-        showToast(err?.message || (language === "th" ? "บันทึกข้อมูลไม่สำเร็จ" : "Failed to save"))
-        throw err
-      }
+      const msg = formatErrorMessage(
+        err,
+        "บันทึกข้อมูลการจองไม่สำเร็จ",
+        "Failed to save booking",
+        language,
+      )
+      showToast(msg, "error")
+      throw new Error(msg)
     }
-    const { newAttachments, removeAttachmentIds, ...bookingPatch } = data
-    setBookings((prev) =>
-      prev.map((b) => {
-        if (b.id !== id) return b
-        const nextAttachments =
-          updatedAttachments !== undefined
-            ? updatedAttachments
-            : [
-                ...(b.attachments || []).filter(
-                  (a) => !(removeAttachmentIds || []).includes(a.id),
-                ),
-                ...(newAttachments || []).map((a, idx) => ({
-                  id: `local_${Date.now()}_${idx}`,
-                  name: a.name,
-                  mimeType: a.mimeType,
-                  size: a.size,
-                  data: a.data,
-                })),
-              ]
-        return { ...b, ...bookingPatch, attachments: nextAttachments }
-      }),
-    )
-    showToast(language === "th" ? "บันทึกข้อมูลการจองเรียบร้อย" : "Booking updated successfully")
   }
 
   const handleSaveRoom = async (room: Room) => {
@@ -740,31 +642,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       } else {
         await api.addRoom(room)
       }
-      // Refresh both authenticated and public data to ensure state is completely synced
       await Promise.allSettled([refreshData(), refreshPublicData()])
-      showToast(isEdit ? t.toastRoomEdited : t.toastRoomAdded)
+      showToast(isEdit ? t.toastRoomEdited : t.toastRoomAdded, "success")
     } catch (err: any) {
-      console.error("Save room error:", err)
-      showToast(err.message || (language === "th" ? "บันทึกห้องประชุมไม่สำเร็จ" : "Failed to save room"))
-      throw err
+      const msg = formatErrorMessage(
+        err,
+        "บันทึกห้องประชุมไม่สำเร็จ",
+        "Failed to save room",
+        language,
+      )
+      showToast(msg, "error")
+      throw new Error(msg)
     }
   }
 
   const handleDeleteRoom = async (id: string) => {
     try {
       await api.deleteRoom(id)
-    } catch {
-      // Offline fallback
+      setRooms((prev) => prev.filter((r) => r.id !== id))
+      setBookings((prev) => prev.filter((b) => b.roomId !== id))
+      showToast(t.toastRoomDeleted, "success")
+    } catch (err: any) {
+      showToast(
+        formatErrorMessage(
+          err,
+          "ลบห้องประชุมไม่สำเร็จ กรุณาลองใหม่",
+          "Failed to delete room",
+          language,
+        ),
+        "error",
+      )
     }
-    setRooms((prev) => prev.filter((r) => r.id !== id))
-    setBookings((prev) => prev.filter((b) => b.roomId !== id))
-    showToast(t.toastRoomDeleted)
   }
 
   const handleSaveUser = async (
     userData: Partial<User> & { email: string; name: string },
   ) => {
-    const isEdit = !!userData.id
+    const isEdit = Boolean(userData.id)
     try {
       if (isEdit) {
         const updated = await api.updateUser(userData.id!, userData as any)
@@ -783,98 +697,114 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         const created = await api.createUser(userData as any)
         setUsers((prev) => [...prev, created])
       }
-    } catch {
-      // Offline fallback
-      if (isEdit) {
-        setUsers((prev) =>
-          prev.map((u) =>
-            u.id === userData.id ? { ...u, ...userData } as User : u,
-          ),
-        )
-      } else {
-        const newU: User = {
-          id: "u" + Date.now(),
-          name: userData.name,
-          department: userData.department || "-",
-          role: userData.role || "user",
-          username: userData.username || userData.email.split("@")[0],
-          email: userData.email,
-        }
-        setUsers((prev) => [...prev, newU])
-      }
+      showToast(isEdit ? t.toastUserEdited : t.toastUserAdded, "success")
+    } catch (err: any) {
+      const msg = formatErrorMessage(
+        err,
+        "บันทึกข้อมูลผู้ใช้งานไม่สำเร็จ",
+        "Failed to save user",
+        language,
+      )
+      showToast(msg, "error")
+      throw new Error(msg)
     }
-    showToast(isEdit ? t.toastUserEdited : t.toastUserAdded)
   }
 
   const handleDeleteUser = async (id: string) => {
     try {
       await api.deleteUser(id)
-    } catch {
-      // Offline fallback
+      setUsers((prev) => prev.filter((u) => u.id !== id))
+      setBookings((prev) => prev.filter((b) => b.userId !== id))
+      showToast(t.toastUserDeleted, "success")
+    } catch (err: any) {
+      showToast(
+        formatErrorMessage(
+          err,
+          "ลบผู้ใช้งานไม่สำเร็จ กรุณาลองใหม่",
+          "Failed to delete user",
+          language,
+        ),
+        "error",
+      )
     }
-    setUsers((prev) => prev.filter((u) => u.id !== id))
-    setBookings((prev) => prev.filter((b) => b.userId !== id))
-    showToast(t.toastUserDeleted)
   }
 
-  const handleRegisterUser = async (u: { email: string; username?: string; name: string; password?: string }) => {
-    try {
-      const created = await api.register?.({ email: u.email, username: u.username, password: u.password || "", name: u.name })
-      if (created?.user) {
-        // Successfully registered in backend — add to users list so admin sees immediately
-        setUsers((prev) => {
-          if (prev.find((x) => x.email === u.email || (x.username && x.username === u.username))) return prev
-          return [...prev, { ...created.user, department: created.user.department || "รอการตรวจสอบ" } as any]
-        })
-      }
-    } catch (err: any) {
-      // No offline fallback — the account only exists if the backend created it.
-      // Rethrow so RegisterView can show the real error.
-      throw err
+  const handleRegisterUser = async (u: {
+    email: string
+    username?: string
+    name: string
+    password?: string
+  }) => {
+    const created = await api.register({
+      email: u.email,
+      username: u.username,
+      password: u.password || "",
+      name: u.name,
+    })
+    if (created?.user) {
+      setUsers((prev) => {
+        if (prev.find((x) => x.email === u.email)) return prev
+        return [
+          ...prev,
+          { ...created.user, department: created.user.department || "รอการตรวจสอบ" } as any,
+        ]
+      })
     }
   }
 
   const handleUpdateProfile = async (
-    userData: Partial<User> & { id: string },
+    userData: Partial<User> & { id: string; currentPassword?: string },
   ) => {
-    let savedUser: Partial<User> = userData
     try {
       const serverUser = await api.updateUser(userData.id, userData as any)
-      savedUser = { ...userData, ...serverUser }
+      const { currentPassword: _cp, ...safePatch } = userData
+      const savedUser = { ...safePatch, ...serverUser }
+
+      setCurrentUserState((prev) => {
+        if (!prev) return null
+        const updated = { ...prev, ...savedUser }
+        localStorage.setItem("user", JSON.stringify(updated))
+        return updated
+      })
+
+      setUsers((prev) =>
+        prev.map((u) => (u.id === userData.id ? ({ ...u, ...savedUser } as User) : u)),
+      )
+
+      showToast(
+        language === "th"
+          ? "บันทึกข้อมูลส่วนตัวเรียบร้อยแล้ว"
+          : "Profile updated successfully",
+        "success",
+      )
     } catch (err: any) {
-      const isNetworkOffline =
-        err?.message?.includes("Failed to fetch") ||
-        err?.message?.includes("NetworkError")
-      if (!isNetworkOffline) {
-        // Real backend validation/conflict error (e.g. duplicate email) — do NOT fake success
-        throw err
-      }
+      const msg = formatErrorMessage(
+        err,
+        "บันทึกข้อมูลส่วนตัวไม่สำเร็จ",
+        "Failed to update profile",
+        language,
+      )
+      showToast(msg, "error")
+      throw new Error(msg)
     }
-
-    setCurrentUserState((prev) => {
-      if (!prev) return null
-      const updated = { ...prev, ...savedUser }
-      localStorage.setItem("user", JSON.stringify(updated))
-      return updated
-    })
-
-    setUsers((prev) =>
-      prev.map((u) => (u.id === userData.id ? ({ ...u, ...savedUser } as User) : u)),
-    )
-
-    showToast(language === "th" ? "บันทึกข้อมูลส่วนตัวเรียบร้อยแล้ว" : "Profile updated successfully")
   }
 
   const handleClearAllBookings = async () => {
     try {
       await api.deleteAllBookings()
-      // Clear ข้อมูลเฉพาะเมื่อ API สำเร็จเท่านั้น
       setBookings([])
       await refreshData()
-      showToast(t.toastAllBookingsDeleted)
-    } catch {
-      // ถ้า API ล้มเหลว แสดง error แทน (ไม่ clear state ปลอม)
-      showToast(language === "th" ? "ล้างประวัติไม่สำเร็จ กรุณาลองใหม่" : "Failed to clear bookings, please try again")
+      showToast(t.toastAllBookingsDeleted, "success")
+    } catch (err: any) {
+      showToast(
+        formatErrorMessage(
+          err,
+          "ล้างประวัติไม่สำเร็จ กรุณาลองใหม่",
+          "Failed to clear bookings, please try again",
+          language,
+        ),
+        "error",
+      )
     }
   }
 
@@ -887,7 +817,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     setApprovalVisible(false)
   }, [])
 
-  const value = {
+  const value: AppContextType = {
     t,
     language,
     setLanguage,
@@ -899,7 +829,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     bookings,
     users,
     loading,
+    sseConnected,
     toast,
+    toastType,
     showToast,
     refreshData,
     hasPendingUpdate,

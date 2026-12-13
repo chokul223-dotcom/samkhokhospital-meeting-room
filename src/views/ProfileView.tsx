@@ -142,6 +142,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onBack }) => {
 
   // Email unlock modal state
   const [isEmailUnlocked, setIsEmailUnlocked] = useState(false)
+  const [verifiedCurrentPassword, setVerifiedCurrentPassword] = useState("")
   const [showEmailUnlockModal, setShowEmailUnlockModal] = useState(false)
   const [unlockPassword, setUnlockPassword] = useState("")
   const [unlockPwdEditable, setUnlockPwdEditable] = useState(false)
@@ -262,11 +263,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onBack }) => {
           ? "ส่งลิงก์ยืนยันไปยังอีเมลของคุณแล้ว กรุณาตรวจสอบกล่องข้อความ"
           : "Verification link sent to your email",
       )
-      if (res.dev_token) {
+      if (import.meta.env.DEV && res.dev_token && res.verify_link) {
         console.log("DEV VERIFY LINK:", res.verify_link)
-        alert(
-          `[Dev Mode]\nไม่ได้ตั้งค่า RESEND_API_KEY\nคุณสามารถคลิกลิงก์นี้เพื่อยืนยันอีเมล:\n\n${res.verify_link}`,
-        )
       }
     } catch (err: any) {
       showToast(
@@ -290,6 +288,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onBack }) => {
     setIsVerifyingUnlock(true)
     try {
       await api.verifyPassword(currentUser.id, unlockPassword)
+      setVerifiedCurrentPassword(unlockPassword)
       setIsEmailUnlocked(true)
       setShowEmailUnlockModal(false)
       setUnlockPassword("")
@@ -311,6 +310,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onBack }) => {
 
   const handleCancelEmailChange = () => {
     setIsEmailUnlocked(false)
+    setVerifiedCurrentPassword("")
     setEmail(currentUser?.email || currentUser?.username || "")
   }
 
@@ -341,12 +341,22 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onBack }) => {
       if (!currentUser) throw new Error("User not found")
 
       const emailChanged = trimmedEmail !== normalizedSavedEmail
-      const updateData: Partial<User> & { id: string } = {
+      if (emailChanged && !verifiedCurrentPassword && currentUser.role !== "admin") {
+        setShowEmailUnlockModal(true)
+        setIsSubmitting(false)
+        return
+      }
+      const updateData: Partial<User> & { id: string; currentPassword?: string } = {
         id: currentUser.id,
         name: name.trim(),
         username: username.trim() || currentUser.username,
         email: trimmedEmail,
-        ...(emailChanged ? { emailVerified: false } : {}),
+        ...(emailChanged
+          ? {
+              emailVerified: false,
+              currentPassword: verifiedCurrentPassword || undefined,
+            }
+          : {}),
         department: finalDepartment,
         position: position.trim(),
         gender,
@@ -357,6 +367,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onBack }) => {
 
       await handleUpdateProfile(updateData)
       setIsEmailUnlocked(false)
+      setVerifiedCurrentPassword("")
       setDeleteAvatar(false)
       setProfileSuccess(
         emailChanged

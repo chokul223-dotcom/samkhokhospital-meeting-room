@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from "react"
-import { X, ChevronRight, ChevronLeft } from "lucide-react"
+import { X, ChevronRight, ChevronLeft, Play } from "lucide-react"
 import { useApp } from "../../context/AppContext"
 
 export const VideoWidget: React.FC = () => {
@@ -142,17 +142,21 @@ export const VideoWidget: React.FC = () => {
               }
             }}
           >
-            <div className="relative pt-[56.25%] bg-slate-950">
-              <video
-                className="absolute inset-0 h-full w-full object-cover pointer-events-none"
-                src="/video.mp4"
-                autoPlay
-                muted
-                loop
-                playsInline
+            <div className="relative pt-[56.25%] bg-gradient-to-br from-[#1b0738] via-[#3b1170] to-[#0f172a]">
+              <img
+                src="/backgrounds/Picture 4.jpg"
+                alt={t.videoTour}
+                loading="lazy"
+                className="absolute inset-0 h-full w-full object-cover opacity-70 pointer-events-none"
+                onError={(e) => {
+                  e.currentTarget.style.display = "none"
+                }}
               />
-              {/* Subtle hover shade */}
-              <div className="absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors" />
+              <div className="absolute inset-0 bg-black/35 group-hover:bg-black/20 transition-colors flex items-center justify-center">
+                <span className="flex h-11 w-11 items-center justify-center rounded-full bg-white/90 text-purple-700 shadow-lg group-hover:scale-110 transition-transform">
+                  <Play className="h-5 w-5 ml-0.5 fill-current" />
+                </span>
+              </div>
             </div>
             <div className="p-2.5 bg-slate-900/95 text-white text-[11px] font-medium flex items-center justify-between">
               <span className="truncate">{t.videoTour}</span>
@@ -218,6 +222,7 @@ export const VideoWidget: React.FC = () => {
             <video
               className="h-full w-full object-contain"
               src="/video.mp4"
+              preload="none"
               controls
               autoPlay
               playsInline

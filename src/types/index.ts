@@ -1,6 +1,7 @@
 export type Role = "admin" | "user"
 export type ThemeOption = "light" | "dark"
 export type Language = "th" | "en"
+export type ToastType = "success" | "error" | "warning"
 
 export type RoomStatus = "available" | "maintenance"
 export type BookingStatus = "pending" | "approved" | "rejected" | "cancelled"
@@ -117,6 +118,7 @@ export interface EvaluationQuestionStat {
 
 export interface EvaluationSummary {
   total: number
+  totalSuggestions?: number
   questions: Record<string, EvaluationQuestionStat>
   suggestions: {
     id: number

@@ -26,9 +26,14 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({ dateStr, onOpenBooki
   }
 
   const currentDate = new Date(dateStr + "T00:00:00")
+  const th = language === "th"
 
-  const availableRooms = rooms.filter((r) => r.status === "available")
   const dateBookings = bookings.filter((b) => b.date === dateStr && b.status === "approved")
+  const bookedRoomIdsOnDate = new Set(dateBookings.map((b) => b.roomId))
+  // Always keep available rooms plus any maintenance room that already has approved bookings on this date
+  const visibleRooms = rooms.filter(
+    (r) => r.status === "available" || bookedRoomIdsOnDate.has(r.id),
+  )
 
   const formatHeaderDate = (d: Date) => {
     return d.toLocaleDateString(language === "th" ? "th-TH" : "en-US", {
@@ -76,7 +81,8 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({ dateStr, onOpenBooki
           {t.chairman || "ประธาน"}: {chairmanText}
         </p>
         <p className="text-[11px] sm:text-xs font-semibold text-slate-700 dark:text-slate-300">
-          {t.time || "เวลา"} {b.startTime} - {b.endTime} น.
+          {t.time || (th ? "เวลา" : "Time")} {b.startTime} - {b.endTime}
+          {th ? " น." : ""}
         </p>
         <p className="text-[10px] text-blue-500 dark:text-blue-400 opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity font-medium">
           {language === "th" ? "กดเพื่อดูรายละเอียด →" : "Click for details →"}
@@ -99,7 +105,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({ dateStr, onOpenBooki
         {/* Section 1: Morning/Afternoon Table */}
         <div className="space-y-3 sm:space-y-4">
           <h3 className="text-base sm:text-2xl font-bold text-center text-purple-900 dark:text-purple-300 drop-shadow-sm px-2">
-            วันที่ {formatHeaderDate(currentDate)}
+            {th ? `วันที่ ${formatHeaderDate(currentDate)}` : formatHeaderDate(currentDate)}
           </h3>
 
           <div className="bg-white dark:bg-[#1a2332] rounded-xl shadow-lg border border-purple-200/50 dark:border-purple-900/50 overflow-hidden mx-auto max-w-5xl">
@@ -114,7 +120,8 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({ dateStr, onOpenBooki
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-700/50">
-                  {availableRooms.map((room) => {
+                  {visibleRooms.map((room) => {
+                    const isMaintenance = room.status === "maintenance"
                     const morningStatus = getRoomStatus(room.id, "morning")
                     const afternoonStatus = getRoomStatus(room.id, "afternoon")
                     const morningBookings = dateBookings.filter(b => b.roomId === room.id && b.startTime < "12:00")
@@ -123,12 +130,19 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({ dateStr, onOpenBooki
                     return (
                       <tr key={room.id} className="hover:bg-slate-50 dark:hover:bg-[#1e293b] transition-colors">
                         <td className="px-3 sm:px-6 py-3 sm:py-4 border-r border-slate-200 dark:border-slate-700/50">
-                          <p className="font-bold text-slate-800 dark:text-slate-200 leading-snug">
-                            {formatRoomName(room, language)}
-                          </p>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <p className="font-bold text-slate-800 dark:text-slate-200 leading-snug">
+                              {formatRoomName(room, language)}
+                            </p>
+                            {isMaintenance && (
+                              <span className="rounded-full bg-amber-100 dark:bg-amber-950/70 border border-amber-300 dark:border-amber-800 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
+                                {t.maintenance}
+                              </span>
+                            )}
+                          </div>
                           <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                             {formatRoomLocation(room.location, language)}
-                            <span className="sm:hidden"> • {room.capacity} {t.people || "ที่นั่ง"}</span>
+                            <span className="sm:hidden"> • {room.capacity} {t.people || (th ? "ที่นั่ง" : "seats")}</span>
                           </p>
                         </td>
                         <td className="hidden sm:table-cell px-4 sm:px-6 py-3 sm:py-4 border-r border-slate-200 dark:border-slate-700/50 text-center font-bold text-slate-700 dark:text-slate-300">
@@ -136,14 +150,20 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({ dateStr, onOpenBooki
                         </td>
                         <td className="px-1.5 sm:px-2 py-3 sm:py-4 border-r border-slate-200 dark:border-slate-700/50 text-center">
                           {morningStatus === "available" ? (
-                            <button
-                              type="button"
-                              onClick={() => handleAvailableClick(room.id)}
-                              className="text-emerald-500 font-bold hover:text-emerald-400 hover:underline underline-offset-2 cursor-pointer transition-colors py-1 px-2"
-                              title="กดเพื่อจองช่วงเช้า"
-                            >
-                              {t.availableStatus || "ว่าง"}
-                            </button>
+                            isMaintenance ? (
+                              <span className="text-xs font-semibold text-amber-600 dark:text-amber-400">
+                                {t.maintenance}
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleAvailableClick(room.id)}
+                                className="text-emerald-500 font-bold hover:text-emerald-400 hover:underline underline-offset-2 cursor-pointer transition-colors py-1 px-2"
+                                title={th ? "กดเพื่อจองช่วงเช้า" : "Click to book morning slot"}
+                              >
+                                {t.availableStatus || (th ? "ว่าง" : "Free")}
+                              </button>
+                            )
                           ) : (
                             <div className="space-y-1">
                               {morningBookings.map(b => (
@@ -157,7 +177,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({ dateStr, onOpenBooki
                                   <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3 sm:h-3.5 sm:w-3.5 flex-none" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
                                     <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
                                   </svg>
-                                  <span>{language === 'th' ? 'อนุมัติ' : 'Approved'}</span>
+                                  <span>{th ? "อนุมัติ" : "Approved"}</span>
                                 </button>
                               ))}
                             </div>
@@ -165,14 +185,20 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({ dateStr, onOpenBooki
                         </td>
                         <td className="px-1.5 sm:px-2 py-3 sm:py-4 text-center">
                           {afternoonStatus === "available" ? (
-                            <button
-                              type="button"
-                              onClick={() => handleAvailableClick(room.id)}
-                              className="text-emerald-500 font-bold hover:text-emerald-400 hover:underline underline-offset-2 cursor-pointer transition-colors py-1 px-2"
-                              title="กดเพื่อจองช่วงบ่าย"
-                            >
-                              {t.availableStatus || "ว่าง"}
-                            </button>
+                            isMaintenance ? (
+                              <span className="text-xs font-semibold text-amber-600 dark:text-amber-400">
+                                {t.maintenance}
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleAvailableClick(room.id)}
+                                className="text-emerald-500 font-bold hover:text-emerald-400 hover:underline underline-offset-2 cursor-pointer transition-colors py-1 px-2"
+                                title={th ? "กดเพื่อจองช่วงบ่าย" : "Click to book afternoon slot"}
+                              >
+                                {t.availableStatus || (th ? "ว่าง" : "Free")}
+                              </button>
+                            )
                           ) : (
                             <div className="space-y-1">
                               {afternoonBookings.map(b => (
@@ -186,7 +212,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({ dateStr, onOpenBooki
                                   <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3 sm:h-3.5 sm:w-3.5 flex-none" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
                                     <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
                                   </svg>
-                                  <span>{language === 'th' ? 'อนุมัติ' : 'Approved'}</span>
+                                  <span>{th ? "อนุมัติ" : "Approved"}</span>
                                 </button>
                               ))}
                             </div>
@@ -206,7 +232,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({ dateStr, onOpenBooki
           <div className="bg-[#151f32] dark:bg-[#1a2332] rounded-xl shadow-lg border border-purple-200/50 dark:border-purple-900/50 overflow-hidden mx-auto max-w-6xl">
             <div className="bg-gradient-to-r from-purple-900 to-indigo-900 text-white text-center py-3 sm:py-4 px-3 border-b border-purple-800/50">
               <h3 className="text-sm sm:text-lg md:text-xl font-bold">
-                วันที่ {formatHeaderDate(currentDate)}
+                {th ? `วันที่ ${formatHeaderDate(currentDate)}` : formatHeaderDate(currentDate)}
               </h3>
             </div>
 
@@ -215,10 +241,10 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({ dateStr, onOpenBooki
               {/* Morning Period */}
               <div className="p-3.5 space-y-3">
                 <div className="inline-flex items-center gap-2 rounded-lg bg-[#0f172a] text-white px-3 py-1 text-xs font-bold">
-                  <span>☀️ {t.morning || "เช้า"}</span>
+                  <span>☀️ {t.morning || (th ? "เช้า" : "Morning")}</span>
                 </div>
                 <div className="space-y-3">
-                  {availableRooms.map((room) => {
+                  {visibleRooms.map((room) => {
                     const mBookings = dateBookings.filter(
                       (b) => b.roomId === room.id && b.startTime < "12:00",
                     )
@@ -231,7 +257,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({ dateStr, onOpenBooki
                           mBookings.map((b) => <BookingCard key={b.id} b={b} />)
                         ) : (
                           <p className="text-xs text-slate-400 dark:text-slate-500 italic">
-                            {language === "th" ? "ไม่มีรายการจอง" : "No bookings"}
+                            {th ? "ไม่มีรายการจอง" : "No bookings"}
                           </p>
                         )}
                       </div>
@@ -242,16 +268,16 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({ dateStr, onOpenBooki
 
               {/* Lunch Break */}
               <div className="bg-[#0f172a] text-white text-center py-2.5 font-bold text-xs tracking-widest">
-                {t.lunchBreak || "พักเที่ยง"}
+                {t.lunchBreak || (th ? "พักเที่ยง" : "Lunch Break")}
               </div>
 
               {/* Afternoon Period */}
               <div className="p-3.5 space-y-3">
                 <div className="inline-flex items-center gap-2 rounded-lg bg-[#0f172a] text-white px-3 py-1 text-xs font-bold">
-                  <span>🌤️ {t.afternoon || "บ่าย"}</span>
+                  <span>🌤️ {t.afternoon || (th ? "บ่าย" : "Afternoon")}</span>
                 </div>
                 <div className="space-y-3">
-                  {availableRooms.map((room) => {
+                  {visibleRooms.map((room) => {
                     const aBookings = dateBookings.filter(
                       (b) =>
                         b.roomId === room.id &&
@@ -266,7 +292,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({ dateStr, onOpenBooki
                           aBookings.map((b) => <BookingCard key={b.id} b={b} />)
                         ) : (
                           <p className="text-xs text-slate-400 dark:text-slate-500 italic">
-                            {language === "th" ? "ไม่มีรายการจอง" : "No bookings"}
+                            {th ? "ไม่มีรายการจอง" : "No bookings"}
                           </p>
                         )}
                       </div>
@@ -281,8 +307,8 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({ dateStr, onOpenBooki
               <table className="w-full text-xs sm:text-sm text-left border-collapse min-w-[800px]">
                 <thead className="bg-purple-950/80 text-white font-semibold border-b border-purple-800/50">
                   <tr>
-                    <th className="px-4 py-4 border-r border-slate-700/50 text-center w-24">{t.time || "เวลา"}</th>
-                    {availableRooms.map(room => (
+                    <th className="px-4 py-4 border-r border-slate-700/50 text-center w-24">{t.time || (th ? "เวลา" : "Time")}</th>
+                    {visibleRooms.map(room => (
                       <th key={room.id} className="px-4 py-4 border-r border-slate-700/50 text-center min-w-[200px]">
                         {formatRoomName(room, language)}
                       </th>
@@ -292,9 +318,9 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({ dateStr, onOpenBooki
                 <tbody className="bg-white dark:bg-[#1e293b]">
                   <tr className="border-b border-slate-200 dark:border-slate-700/50">
                     <td className="bg-[#0f172a] text-white text-center font-bold px-2 py-6 border-r border-slate-700/50 align-top">
-                      {t.morning || "เช้า"}
+                      {t.morning || (th ? "เช้า" : "Morning")}
                     </td>
-                    {availableRooms.map(room => {
+                    {visibleRooms.map(room => {
                       const mBookings = dateBookings.filter(b => b.roomId === room.id && b.startTime < "12:00")
                       return (
                         <td key={room.id} className="p-4 border-r border-slate-200 dark:border-slate-700/50 align-top">
@@ -307,16 +333,16 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({ dateStr, onOpenBooki
                   </tr>
 
                   <tr>
-                    <td colSpan={availableRooms.length + 1} className="bg-[#0f172a] text-white text-center py-3 font-bold text-sm tracking-widest border-y border-slate-700/50">
-                      {t.lunchBreak || "พักเที่ยง"}
+                    <td colSpan={visibleRooms.length + 1} className="bg-[#0f172a] text-white text-center py-3 font-bold text-sm tracking-widest border-y border-slate-700/50">
+                      {t.lunchBreak || (th ? "พักเที่ยง" : "Lunch Break")}
                     </td>
                   </tr>
 
                   <tr className="border-b border-slate-200 dark:border-slate-700/50">
                     <td className="bg-[#0f172a] text-white text-center font-bold px-2 py-6 border-r border-slate-700/50 align-top">
-                      {t.afternoon || "บ่าย"}
+                      {t.afternoon || (th ? "บ่าย" : "Afternoon")}
                     </td>
-                    {availableRooms.map(room => {
+                    {visibleRooms.map(room => {
                       const aBookings = dateBookings.filter(b => b.roomId === room.id && (b.endTime > "12:00" || b.startTime >= "12:00"))
 
                       return (

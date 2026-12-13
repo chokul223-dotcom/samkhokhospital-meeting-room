@@ -107,7 +107,7 @@ export const UsersView: React.FC<UsersViewProps> = ({
   const handleQuickApprove = async (u: User, department?: string) => {
     await handleSaveUser({
       ...u,
-      email: u.email || `${u.username}@example.com`, // Fallback for old users without email
+      email: u.email || u.username,
       department: department?.trim() || "กลุ่มงานการพยาบาล",
     })
     setInspectingUser(null)
@@ -230,9 +230,9 @@ export const UsersView: React.FC<UsersViewProps> = ({
                       className="h-full w-full object-cover"
                       onError={(e) => {
                         const target = e.currentTarget
-                        if (!target.dataset.triedImage) {
-                          target.dataset.triedImage = "true"
-                          target.src = "/Image/user.jpg"
+                        if (!target.dataset.triedFallback) {
+                          target.dataset.triedFallback = "true"
+                          target.src = "/logo.png"
                         }
                       }}
                     />

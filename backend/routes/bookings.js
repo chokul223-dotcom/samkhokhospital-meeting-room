@@ -5,6 +5,7 @@ const { authMiddleware } = require("../middleware/auth")
 
 const MAX_ATTACHMENTS_PER_BOOKING = 5
 const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024 // 8 MB per file
+const MAX_TOTAL_ATTACHMENT_BYTES = 15 * 1024 * 1024 // 15 MB combined (fits cleanly inside 25MB JSON route limit)
 
 const ALLOWED_EXTENSIONS = new Set([
   ".pdf",
@@ -46,9 +47,57 @@ const EXT_TO_MIME = {
   ".webp": "image/webp",
 }
 
+const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
+const ALLOWED_BOOKING_STATUSES = new Set(["pending", "approved", "rejected", "cancelled"])
+
 function getFileExtension(name) {
   const idx = String(name || "").lastIndexOf(".")
   return idx >= 0 ? String(name).slice(idx).toLowerCase() : ""
+}
+
+function matchesMagicBytes(ext, buf) {
+  if (!buf || buf.length === 0) return false
+  if (ext === ".pdf") {
+    return buf.length >= 5 && buf.subarray(0, 5).toString("ascii") === "%PDF-"
+  }
+  if (ext === ".png") {
+    return (
+      buf.length >= 8 &&
+      buf[0] === 0x89 &&
+      buf[1] === 0x50 &&
+      buf[2] === 0x4e &&
+      buf[3] === 0x47
+    )
+  }
+  if (ext === ".jpg" || ext === ".jpeg") {
+    return buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff
+  }
+  if (ext === ".webp") {
+    return (
+      buf.length >= 12 &&
+      buf.subarray(0, 4).toString("ascii") === "RIFF" &&
+      buf.subarray(8, 12).toString("ascii") === "WEBP"
+    )
+  }
+  if (ext === ".docx" || ext === ".xlsx" || ext === ".pptx") {
+    return buf.length >= 4 && buf[0] === 0x50 && buf[1] === 0x4b && (buf[2] === 0x03 || buf[2] === 0x05)
+  }
+  if (ext === ".doc" || ext === ".xls" || ext === ".ppt") {
+    return (
+      buf.length >= 4 &&
+      buf[0] === 0xd0 &&
+      buf[1] === 0xcf &&
+      buf[2] === 0x11 &&
+      buf[3] === 0xe0
+    )
+  }
+  if (ext === ".txt" || ext === ".csv") {
+    // Reject binary files masquerading as text (check for NUL byte in sample)
+    const sample = buf.subarray(0, Math.min(buf.length, 2048))
+    return !sample.includes(0x00)
+  }
+  return false
 }
 
 function getBangkokNowParts(now = new Date()) {
@@ -59,6 +108,7 @@ function getBangkokNowParts(now = new Date()) {
     day: "2-digit",
     hour: "2-digit",
     minute: "2-digit",
+    second: "2-digit",
     hour12: false,
   }).formatToParts(now)
   const map = Object.fromEntries(parts.map((p) => [p.type, p.value]))
@@ -66,6 +116,7 @@ function getBangkokNowParts(now = new Date()) {
   return {
     dateStr: `${map.year}-${map.month}-${map.day}`,
     timeStr: `${hour}:${map.minute}`,
+    isoStr: `${map.year}-${map.month}-${map.day}T${hour}:${map.minute}:${map.second}+07:00`,
   }
 }
 
@@ -76,16 +127,20 @@ function isBookingPastBangkok(dateStr, startTime, endTime) {
   if (dateStr > todayStr) return false
   const start = String(startTime || "").slice(0, 5)
   const end = String(endTime || "").slice(0, 5)
-  // For same-day bookings (non-overnight), consider past once end time is reached
   if (end && (!start || end > start) && nowTimeStr >= end) {
     return true
   }
   return false
 }
 
-const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
-const ALLOWED_BOOKING_STATUSES = new Set(["pending", "approved", "rejected", "cancelled"])
+function isBookingStartPastBangkok(dateStr, startTime) {
+  if (!dateStr) return false
+  const { dateStr: todayStr, timeStr: nowTimeStr } = getBangkokNowParts()
+  if (dateStr < todayStr) return true
+  if (dateStr > todayStr) return false
+  const start = String(startTime || "").slice(0, 5)
+  return Boolean(start && start < nowTimeStr)
+}
 
 function toMinutes(t) {
   const [h, m] = String(t || "").slice(0, 5).split(":").map(Number)
@@ -102,14 +157,10 @@ function timesOverlap(startA, endA, startB, endB) {
   return aS < bE && bS < aE
 }
 
-async function isUserApproved(userId, role) {
-  if (role === "admin") return true
-  if (!userId) return false
-  const userRes = await pool.query("SELECT role, department FROM users WHERE id = $1", [userId])
-  const row = userRes.rows[0]
-  if (!row) return false
-  if (row.role === "admin") return true
-  const dept = row.department
+function isApprovedReqUser(user) {
+  if (!user) return false
+  if (user.role === "admin") return true
+  const dept = user.department
   return Boolean(dept && dept.trim() !== "" && dept !== "-" && dept !== "รอการตรวจสอบ")
 }
 
@@ -135,7 +186,7 @@ function sanitizeRelatedLinks(links) {
   return cleaned
 }
 
-function parseAndValidateAttachments(attachments, existingCount = 0) {
+function parseAndValidateAttachments(attachments, existingCount = 0, existingBytes = 0) {
   if (!Array.isArray(attachments) || attachments.length === 0) return []
   if (existingCount + attachments.length > MAX_ATTACHMENTS_PER_BOOKING) {
     throw Object.assign(
@@ -144,6 +195,7 @@ function parseAndValidateAttachments(attachments, existingCount = 0) {
     )
   }
 
+  let runningBytes = existingBytes
   const parsed = []
   for (const item of attachments) {
     if (!item || typeof item !== "object") continue
@@ -169,6 +221,19 @@ function parseAndValidateAttachments(attachments, existingCount = 0) {
     if (buffer.length === 0 || buffer.length > MAX_ATTACHMENT_BYTES) {
       throw Object.assign(
         new Error(`ไฟล์ "${rawName}" มีขนาดเกินกำหนด (สูงสุด 8 MB ต่อไฟล์)`),
+        { status: 400 },
+      )
+    }
+    runningBytes += buffer.length
+    if (runningBytes > MAX_TOTAL_ATTACHMENT_BYTES) {
+      throw Object.assign(
+        new Error("ขนาดไฟล์แนบรวมกันทั้งหมดต้องไม่เกิน 15 MB ต่อการจอง"),
+        { status: 400 },
+      )
+    }
+    if (!matchesMagicBytes(ext, buffer)) {
+      throw Object.assign(
+        new Error(`เนื้อหาไฟล์ "${rawName}" ไม่ตรงกับประเภทไฟล์ที่อนุญาต`),
         { status: 400 },
       )
     }
@@ -217,6 +282,18 @@ function serializeBooking(b, attachmentsMap, canViewProtectedResources) {
     ? rawLinks
     : rawLinks.map((l) => ({ title: l.title || "ลิงก์เอกสาร", url: "" }))
 
+  const rawAttachments = attachmentsMap.get(b.id) || []
+  // Security H7: Mask real attachment filenames & staff contact phone numbers for unauthenticated / unapproved viewers
+  const attachments = canViewProtectedResources
+    ? rawAttachments
+    : rawAttachments.map((a, idx) => ({
+        id: a.id,
+        name: `เอกสารแนบ #${idx + 1}`,
+        mimeType: a.mimeType,
+        size: a.size,
+        createdAt: a.createdAt,
+      }))
+
   return {
     id: b.id,
     roomId: b.room_id,
@@ -233,15 +310,15 @@ function serializeBooking(b, attachmentsMap, canViewProtectedResources) {
     rejectReason: b.reject_reason || null,
     chairman: b.chairman || null,
     onlineMeeting: b.online_meeting || null,
-    contactPerson: b.contact_person || null,
+    contactPerson: canViewProtectedResources ? b.contact_person || null : null,
     relatedLinks,
-    attachments: attachmentsMap.get(b.id) || [],
+    attachments,
     createdAt: b.created_at,
   }
 }
 
 // GET /api/bookings/public — approved bookings only, no auth required
-// Note: Protected attachment binaries & link URLs are masked for unauthenticated visitors
+// Note: Protected attachment binaries, attachment filenames, contact phone & link URLs are masked
 router.get("/public", async (req, res) => {
   try {
     const result = await pool.query(
@@ -262,7 +339,7 @@ router.get("/public", async (req, res) => {
 // GET /api/bookings — returns own bookings (user) or all (admin)
 router.get("/", authMiddleware, async (req, res) => {
   try {
-    const approved = await isUserApproved(req.user.id, req.user.role)
+    const approved = isApprovedReqUser(req.user)
     let result
     if (req.user.role === "admin") {
       result = await pool.query(
@@ -291,11 +368,9 @@ router.get("/", authMiddleware, async (req, res) => {
 })
 
 // GET /api/bookings/:id/attachments/:attId — download or view attached document
-// STRICT ACCESS CONTROL: Only Admin or Admin-approved users can view/download files!
 router.get("/:id/attachments/:attId", authMiddleware, async (req, res) => {
   try {
-    const approved = await isUserApproved(req.user.id, req.user.role)
-    if (!approved) {
+    if (!isApprovedReqUser(req.user)) {
       return res.status(403).json({
         error:
           "เฉพาะผู้ใช้งานที่ได้รับการอนุมัติจากผู้ดูแลระบบแล้วเท่านั้น จึงจะสามารถเปิดดูหรือดาวน์โหลดเอกสารได้",
@@ -314,7 +389,6 @@ router.get("/:id/attachments/:attId", authMiddleware, async (req, res) => {
       return res.status(404).json({ error: "ไม่พบไฟล์เอกสารที่ระบุ" })
     }
 
-    // If booking isn't approved yet, only admin or booking owner may access its file
     const isAdmin = req.user.role === "admin"
     const isOwner = att.booking_user_id === req.user.id
     if (att.booking_status !== "approved" && !isAdmin && !isOwner) {
@@ -331,6 +405,7 @@ router.get("/:id/attachments/:attId", authMiddleware, async (req, res) => {
     res.setHeader("Content-Type", att.mime_type)
     res.setHeader("Content-Length", att.file_data.length)
     res.setHeader("X-Content-Type-Options", "nosniff")
+    res.setHeader("Content-Security-Policy", "default-src 'none'; sandbox")
     res.setHeader("Cache-Control", "private, no-store")
     res.setHeader(
       "Content-Disposition",
@@ -362,7 +437,7 @@ router.delete("/:id/attachments/:attId", authMiddleware, async (req, res) => {
       "DELETE FROM booking_attachments WHERE id = $1 AND booking_id = $2",
       [req.params.attId, req.params.id],
     )
-    if (req.notifyClients) req.notifyClients()
+    if (req.notifyClients) req.notifyClients("update", req.user.id)
     res.json({ success: true })
   } catch (err) {
     console.error(err)
@@ -370,7 +445,7 @@ router.delete("/:id/attachments/:attId", authMiddleware, async (req, res) => {
   }
 })
 
-// POST /api/bookings — create booking (with optional relatedLinks & document attachments)
+// POST /api/bookings — create booking (transactional, validated)
 router.post("/", authMiddleware, async (req, res) => {
   const {
     roomId,
@@ -384,10 +459,10 @@ router.post("/", authMiddleware, async (req, res) => {
     contactPerson,
     relatedLinks,
     attachments,
-  } = req.body
+  } = req.body || {}
 
-  if (!roomId || !date || !startTime || !endTime || !purpose) {
-    return res.status(400).json({ error: "Missing required fields" })
+  if (!roomId || !date || !startTime || !endTime || !purpose || !String(purpose).trim()) {
+    return res.status(400).json({ error: "กรุณากรอกข้อมูลการจองให้ครบถ้วน" })
   }
 
   const startNorm = String(startTime).slice(0, 5)
@@ -398,10 +473,30 @@ router.post("/", authMiddleware, async (req, res) => {
   if (toMinutes(startNorm) >= toMinutes(endNorm)) {
     return res.status(400).json({ error: "เวลาสิ้นสุดต้องมากกว่าเวลาเริ่มต้น" })
   }
+  if (isBookingStartPastBangkok(String(date), startNorm)) {
+    return res.status(400).json({ error: "ไม่สามารถจองวันหรือเวลาย้อนหลังได้" })
+  }
+
+  const cleanPurpose = String(purpose).trim().slice(0, 500)
+  const cleanChairman = chairman ? String(chairman).trim().slice(0, 150) : null
+  const cleanOnline = onlineMeeting ? String(onlineMeeting).trim().slice(0, 150) : null
+  const cleanContact = contactPerson ? String(contactPerson).trim().slice(0, 150) : null
+
+  const attendeesNum = Number(attendees)
+  if (!Number.isInteger(attendeesNum) || attendeesNum < 1) {
+    return res.status(400).json({ error: "จำนวนผู้เข้าร่วมต้องเป็นจำนวนเต็มอย่างน้อย 1 คน" })
+  }
+
+  if (!isApprovedReqUser(req.user)) {
+    return res.status(403).json({
+      error:
+        "บัญชีของคุณยังอยู่ระหว่างรอการอนุมัติจากผู้ดูแลระบบ กรุณาติดต่อผู้ดูแลระบบก่อนทำการจองห้องประชุม",
+    })
+  }
 
   let validatedAttachments = []
   try {
-    validatedAttachments = parseAndValidateAttachments(attachments, 0)
+    validatedAttachments = parseAndValidateAttachments(attachments, 0, 0)
   } catch (valErr) {
     return res.status(valErr.status || 400).json({ error: valErr.message })
   }
@@ -409,27 +504,30 @@ router.post("/", authMiddleware, async (req, res) => {
 
   const client = await pool.connect()
   try {
-    // 1. Check user approval status (non-admins cannot book if pending approval)
-    const approved = await isUserApproved(req.user.id, req.user.role)
-    if (!approved) {
-      return res.status(403).json({
-        error:
-          "บัญชีของคุณยังอยู่ระหว่างรอการอนุมัติจากผู้ดูแลระบบ กรุณาติดต่อผู้ดูแลระบบก่อนทำการจองห้องประชุม",
-      })
-    }
+    await client.query("BEGIN")
 
-    // 2. Check room existence & availability
-    const roomRes = await client.query("SELECT status FROM rooms WHERE id = $1", [roomId])
+    // 1. Check room existence, availability & capacity
+    const roomRes = await client.query("SELECT status, capacity FROM rooms WHERE id = $1", [roomId])
     if (!roomRes.rows[0]) {
+      await client.query("ROLLBACK")
       return res.status(404).json({ error: "ไม่พบห้องประชุมที่ระบุ" })
     }
     if (roomRes.rows[0].status !== "available" && req.user.role !== "admin") {
+      await client.query("ROLLBACK")
       return res.status(400).json({ error: "ห้องประชุมนี้ปิดปรับปรุงหรือไม่พร้อมใช้งาน" })
     }
+    if (attendeesNum > Number(roomRes.rows[0].capacity)) {
+      await client.query("ROLLBACK")
+      return res.status(400).json({
+        error: `จำนวนผู้เข้าร่วมเกินความจุของห้องประชุม (สูงสุด ${roomRes.rows[0].capacity} คน)`,
+      })
+    }
 
-    // 3. Check conflicts
+    // 2. Transactional conflict check against approved bookings
     const allBookings = await client.query(
-      `SELECT * FROM bookings WHERE room_id = $1 AND date = $2 AND status = 'approved'`,
+      `SELECT id, start_time, end_time FROM bookings
+       WHERE room_id = $1 AND date = $2 AND status = 'approved'
+       FOR UPDATE`,
       [roomId, date],
     )
 
@@ -438,14 +536,12 @@ router.post("/", authMiddleware, async (req, res) => {
     )
 
     if (isConflict) {
+      await client.query("ROLLBACK")
       return res.status(409).json({ error: "Time slot conflict" })
     }
 
-    const id = "b" + Date.now()
-    const now = new Date()
-    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`
-
-    await client.query("BEGIN")
+    const id = "b" + Date.now() + "_" + crypto.randomBytes(3).toString("hex")
+    const createdAtIso = getBangkokNowParts().isoStr
 
     await client.query(
       `INSERT INTO bookings (id, room_id, user_id, date, start_time, end_time, purpose, attendees, status, created_at, chairman, online_meeting, contact_person, related_links)
@@ -455,14 +551,14 @@ router.post("/", authMiddleware, async (req, res) => {
         roomId,
         req.user.id,
         date,
-        startTime,
-        endTime,
-        purpose,
-        attendees,
-        today,
-        chairman || null,
-        onlineMeeting || null,
-        contactPerson || null,
+        startNorm,
+        endNorm,
+        cleanPurpose,
+        attendeesNum,
+        createdAtIso,
+        cleanChairman,
+        cleanOnline,
+        cleanContact,
         JSON.stringify(cleanLinks),
       ],
     )
@@ -485,7 +581,7 @@ router.post("/", authMiddleware, async (req, res) => {
 
     await client.query("COMMIT")
 
-    if (req.notifyClients) req.notifyClients()
+    if (req.notifyClients) req.notifyClients("booking_created", req.user.id)
     res.status(201).json({
       id,
       roomId,
@@ -494,17 +590,17 @@ router.post("/", authMiddleware, async (req, res) => {
       userDepartment: req.user.department || null,
       userRole: req.user.role || "user",
       date,
-      startTime,
-      endTime,
-      purpose,
-      attendees,
+      startTime: startNorm,
+      endTime: endNorm,
+      purpose: cleanPurpose,
+      attendees: attendeesNum,
       status: "pending",
-      chairman: chairman || null,
-      onlineMeeting: onlineMeeting || null,
-      contactPerson: contactPerson || null,
+      chairman: cleanChairman,
+      onlineMeeting: cleanOnline,
+      contactPerson: cleanContact,
       relatedLinks: cleanLinks,
       attachments: savedAttachmentsMeta,
-      createdAt: today,
+      createdAt: createdAtIso,
     })
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {})
@@ -531,7 +627,7 @@ router.put("/:id", authMiddleware, async (req, res) => {
     endTime,
     newAttachments,
     removeAttachmentIds,
-  } = req.body
+  } = req.body || {}
 
   const client = await pool.connect()
   try {
@@ -539,38 +635,65 @@ router.put("/:id", authMiddleware, async (req, res) => {
     if (!booking.rows[0]) return res.status(404).json({ error: "Booking not found" })
     const existing = booking.rows[0]
 
-    const nextDate = date || existing.date
-    const nextStart = startTime ? String(startTime).slice(0, 5) : String(existing.start_time).slice(0, 5)
-    const nextEnd = endTime ? String(endTime).slice(0, 5) : String(existing.end_time).slice(0, 5)
-    if (date !== undefined && !DATE_RE.test(String(nextDate))) {
+    if (purpose !== undefined && !String(purpose).trim()) {
+      return res.status(400).json({ error: "กรุณาระบุวัตถุประสงค์การประชุม" })
+    }
+    const nextPurpose = purpose !== undefined ? String(purpose).trim().slice(0, 500) : existing.purpose
+
+    let nextAttendees = existing.attendees
+    if (attendees !== undefined) {
+      const n = Number(attendees)
+      if (!Number.isInteger(n) || n < 1) {
+        return res.status(400).json({ error: "จำนวนผู้เข้าร่วมต้องเป็นจำนวนเต็มอย่างน้อย 1 คน" })
+      }
+      const roomRes = await client.query("SELECT capacity FROM rooms WHERE id = $1", [existing.room_id])
+      if (roomRes.rows[0] && n > Number(roomRes.rows[0].capacity)) {
+        return res.status(400).json({
+          error: `จำนวนผู้เข้าร่วมเกินความจุห้องประชุม (สูงสุด ${roomRes.rows[0].capacity} คน)`,
+        })
+      }
+      nextAttendees = n
+    }
+
+    const nextDate = date !== undefined ? String(date) : existing.date
+    const nextStart = startTime !== undefined ? String(startTime).slice(0, 5) : String(existing.start_time).slice(0, 5)
+    const nextEnd = endTime !== undefined ? String(endTime).slice(0, 5) : String(existing.end_time).slice(0, 5)
+    if (date !== undefined && !DATE_RE.test(nextDate)) {
       return res.status(400).json({ error: "รูปแบบวันที่ไม่ถูกต้อง" })
     }
-    if ((startTime !== undefined || endTime !== undefined)) {
+    if (startTime !== undefined || endTime !== undefined) {
       if (!TIME_RE.test(nextStart) || !TIME_RE.test(nextEnd) || toMinutes(nextStart) >= toMinutes(nextEnd)) {
         return res.status(400).json({ error: "เวลาสิ้นสุดต้องมากกว่าเวลาเริ่มต้น" })
       }
     }
 
-    const cleanLinks = relatedLinks ? sanitizeRelatedLinks(relatedLinks) : null
+    // Preserve existing values on partial updates (fixes H4 data wipe)
+    const nextChairman = chairman !== undefined ? (String(chairman).trim().slice(0, 150) || null) : existing.chairman
+    const nextOnline = onlineMeeting !== undefined ? (String(onlineMeeting).trim().slice(0, 150) || null) : existing.online_meeting
+    const nextContact = contactPerson !== undefined ? (String(contactPerson).trim().slice(0, 150) || null) : existing.contact_person
+
+    const cleanLinks = relatedLinks !== undefined ? sanitizeRelatedLinks(relatedLinks) : null
     const toRemove = Array.isArray(removeAttachmentIds) ? removeAttachmentIds.filter((x) => typeof x === "string") : []
 
-    const existingCountRes = await client.query(
-      "SELECT COUNT(*)::int AS cnt FROM booking_attachments WHERE booking_id = $1 AND NOT (id = ANY($2::text[]))",
+    const existingStatsRes = await client.query(
+      `SELECT COUNT(*)::int AS cnt, COALESCE(SUM(file_size), 0)::int AS total_bytes
+       FROM booking_attachments
+       WHERE booking_id = $1 AND NOT (id = ANY($2::text[]))`,
       [req.params.id, toRemove],
     )
-    const remainingCount = existingCountRes.rows[0]?.cnt || 0
+    const remainingCount = existingStatsRes.rows[0]?.cnt || 0
+    const remainingBytes = existingStatsRes.rows[0]?.total_bytes || 0
 
     let parsedNewAttachments = []
     try {
-      parsedNewAttachments = parseAndValidateAttachments(newAttachments, remainingCount)
+      parsedNewAttachments = parseAndValidateAttachments(newAttachments, remainingCount, remainingBytes)
     } catch (valErr) {
       return res.status(valErr.status || 400).json({ error: valErr.message })
     }
 
     await client.query("BEGIN")
 
-    // Prevent editing an approved booking into a slot that conflicts with another approved booking
-    if (existing.status === "approved" && (date || startTime || endTime)) {
+    if (existing.status === "approved" && (date !== undefined || startTime !== undefined || endTime !== undefined)) {
       const sameDayApproved = await client.query(
         `SELECT id, start_time, end_time FROM bookings
          WHERE room_id = $1 AND date = $2 AND status = 'approved' AND id != $3
@@ -590,26 +713,26 @@ router.put("/:id", authMiddleware, async (req, res) => {
 
     await client.query(
       `UPDATE bookings SET
-        purpose = COALESCE($1, purpose),
-        attendees = COALESCE($2, attendees),
+        purpose = $1,
+        attendees = $2,
         chairman = $3,
         online_meeting = $4,
         contact_person = $5,
         related_links = COALESCE($6::jsonb, related_links),
-        date = COALESCE($7, date),
-        start_time = COALESCE($8, start_time),
-        end_time = COALESCE($9, end_time)
+        date = $7,
+        start_time = $8,
+        end_time = $9
       WHERE id = $10`,
       [
-        purpose,
-        attendees,
-        chairman || null,
-        onlineMeeting || null,
-        contactPerson || null,
+        nextPurpose,
+        nextAttendees,
+        nextChairman,
+        nextOnline,
+        nextContact,
         cleanLinks !== null ? JSON.stringify(cleanLinks) : null,
-        date,
-        startTime,
-        endTime,
+        nextDate,
+        nextStart,
+        nextEnd,
         req.params.id,
       ],
     )
@@ -632,7 +755,7 @@ router.put("/:id", authMiddleware, async (req, res) => {
     await client.query("COMMIT")
 
     const attMap = await loadAttachmentsMap([req.params.id])
-    if (req.notifyClients) req.notifyClients()
+    if (req.notifyClients) req.notifyClients("update", req.user.id)
     res.json({ success: true, attachments: attMap.get(req.params.id) || [] })
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {})
@@ -645,7 +768,7 @@ router.put("/:id", authMiddleware, async (req, res) => {
 
 // PATCH /api/bookings/:id — update status (admin approve/reject, user cancel)
 router.patch("/:id", authMiddleware, async (req, res) => {
-  const { status, rejectReason } = req.body
+  const { status, rejectReason } = req.body || {}
   if (!status || !ALLOWED_BOOKING_STATUSES.has(status)) {
     return res.status(400).json({ error: "สถานะการจองไม่ถูกต้อง" })
   }
@@ -662,7 +785,6 @@ router.patch("/:id", authMiddleware, async (req, res) => {
       return res.status(404).json({ error: "Booking not found" })
     }
 
-    // Lock all bookings for the same room & date in deterministic ID order to eliminate double-approve race conditions
     const slotRowsRes = await client.query(
       `SELECT * FROM bookings
        WHERE room_id = $1 AND date = $2
@@ -676,7 +798,6 @@ router.patch("/:id", authMiddleware, async (req, res) => {
       return res.status(404).json({ error: "Booking not found" })
     }
 
-    // User can only cancel their own bookings
     if (
       req.user.role !== "admin" &&
       (b.user_id !== req.user.id || status !== "cancelled")
@@ -685,7 +806,6 @@ router.patch("/:id", authMiddleware, async (req, res) => {
       return res.status(403).json({ error: "Forbidden" })
     }
 
-    // Disallow cancelling bookings whose date/time has already passed
     if (status === "cancelled" && isBookingPastBangkok(b.date, b.start_time, b.end_time)) {
       await client.query("ROLLBACK")
       return res.status(400).json({
@@ -696,7 +816,6 @@ router.patch("/:id", authMiddleware, async (req, res) => {
     let autoRejectedRows = []
 
     if (status === "approved") {
-      // Guard 1: Only pending bookings may be approved (prevents stale tab re-approving an auto-rejected/cancelled booking)
       if (b.status !== "pending") {
         await client.query("ROLLBACK")
         const statusMsg =
@@ -708,7 +827,6 @@ router.patch("/:id", authMiddleware, async (req, res) => {
         return res.status(409).json({ error: statusMsg })
       }
 
-      // Guard 2: Verify no other already-approved booking overlaps this room/date/time
       const alreadyApprovedConflict = slotRowsRes.rows.some(
         (other) =>
           other.id !== b.id &&
@@ -722,13 +840,11 @@ router.patch("/:id", authMiddleware, async (req, res) => {
         })
       }
 
-      // Approve target booking and clear any stale reject_reason
       await client.query(
         "UPDATE bookings SET status = 'approved', reject_reason = NULL WHERE id = $1",
         [req.params.id],
       )
 
-      // Auto-reject ALL remaining overlapping pending bookings for the same room & date
       const overlappingPendingIds = slotRowsRes.rows
         .filter(
           (other) =>
@@ -750,22 +866,16 @@ router.patch("/:id", authMiddleware, async (req, res) => {
           [autoRejectReason, overlappingPendingIds],
         )
         autoRejectedRows = autoRejectResult.rows
-
-        if (autoRejectedRows.length > 0) {
-          console.log(
-            `[AUTO-REJECT] ✅ Rejected ${autoRejectedRows.length} conflicting bookings:`,
-            autoRejectedRows.map((r) => r.id),
-          )
-        }
       }
     } else if (status === "rejected") {
       if (b.status === "cancelled") {
         await client.query("ROLLBACK")
         return res.status(409).json({ error: "รายการจองนี้ถูกยกเลิกไปแล้ว" })
       }
+      const cleanReason = rejectReason ? String(rejectReason).trim().slice(0, 500) : null
       await client.query(
         "UPDATE bookings SET status = 'rejected', reject_reason = $1 WHERE id = $2",
-        [rejectReason || null, req.params.id],
+        [cleanReason, req.params.id],
       )
     } else {
       await client.query("UPDATE bookings SET status = $1 WHERE id = $2", [
@@ -775,9 +885,8 @@ router.patch("/:id", authMiddleware, async (req, res) => {
     }
 
     await client.query("COMMIT")
-    if (req.notifyClients) req.notifyClients()
+    if (req.notifyClients) req.notifyClients("update", req.user.id)
 
-    // Send targeted real-time notification to each user whose pending booking was auto-rejected
     if (autoRejectedRows.length > 0 && req.notifyUser) {
       const affectedUserIds = new Set(autoRejectedRows.map((r) => r.user_id).filter(Boolean))
       affectedUserIds.forEach((uid) => {
@@ -815,7 +924,7 @@ router.delete("/:id", authMiddleware, async (req, res) => {
     }
 
     await pool.query("DELETE FROM bookings WHERE id = $1", [req.params.id])
-    if (req.notifyClients) req.notifyClients()
+    if (req.notifyClients) req.notifyClients("update", req.user.id)
     res.json({ success: true })
   } catch (err) {
     console.error(err)
@@ -829,9 +938,9 @@ router.delete("/", authMiddleware, async (req, res) => {
     return res.status(403).json({ error: "Admin only" })
   try {
     await pool.query("DELETE FROM bookings")
-    if (req.notifyClients) req.notifyClients()
+    if (req.notifyClients) req.notifyClients("update", req.user.id)
     res.json({ success: true })
-  } catch (err) {
+  } catch {
     res.status(500).json({ error: "Server error" })
   }
 })

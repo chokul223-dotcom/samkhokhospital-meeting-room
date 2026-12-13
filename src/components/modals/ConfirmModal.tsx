@@ -1,5 +1,5 @@
-import React from "react"
-import { AlertTriangle, X } from "lucide-react"
+import React, { useEffect } from "react"
+import { AlertTriangle } from "lucide-react"
 import { useApp } from "../../context/AppContext"
 
 interface ConfirmModalProps {
@@ -21,11 +21,25 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   onConfirm,
   onClose,
 }) => {
-  const { t } = useApp()
+  const { t, language } = useApp()
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose()
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [onClose])
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="relative w-full max-w-sm rounded-3xl bg-white dark:bg-slate-900 p-6 shadow-2xl border border-slate-200 dark:border-slate-800 text-center">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm animate-in fade-in duration-200"
+      onClick={onClose}
+    >
+      <div
+        className="relative w-full max-w-sm rounded-3xl bg-white dark:bg-slate-900 p-6 shadow-2xl border border-slate-200 dark:border-slate-800 text-center"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div
           className={`mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl ${
             isDestructive
@@ -45,23 +59,25 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
 
         <div className="flex gap-3">
           <button
+            type="button"
             onClick={onClose}
-            className="flex-1 rounded-xl border border-slate-200 dark:border-slate-700 py-2.5 text-xs font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+            className="flex-1 rounded-xl border border-slate-200 dark:border-slate-700 py-2.5 text-xs font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
           >
             {cancelText || t.cancelBtn}
           </button>
           <button
+            type="button"
             onClick={() => {
               onConfirm()
               onClose()
             }}
-            className={`flex-1 rounded-xl py-2.5 text-xs font-bold text-white shadow-md transition-all ${
+            className={`flex-1 rounded-xl py-2.5 text-xs font-bold text-white shadow-md transition-all cursor-pointer ${
               isDestructive
                 ? "bg-rose-600 hover:bg-rose-700 shadow-rose-600/30"
                 : "bg-blue-600 hover:bg-blue-700 shadow-blue-600/30"
             }`}
           >
-            {confirmText || "ยืนยัน"}
+            {confirmText || (language === "th" ? "ยืนยัน" : "Confirm")}
           </button>
         </div>
       </div>

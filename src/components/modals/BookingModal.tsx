@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef } from 'react'
+import React, { useState, useMemo, useRef, useEffect } from "react"
 import {
   X,
   Calendar,
@@ -59,6 +59,28 @@ interface DatePickerProps {
 
 const LocalizedDatePicker: React.FC<DatePickerProps> = ({ value, min, onChange, lang }) => {
   const [open, setOpen] = useState(false)
+  const containerRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const onMouseDown = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpen(false)
+      }
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        setOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onMouseDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [open])
 
   const selected = value ? new Date(value + 'T00:00:00') : new Date()
   const [viewYear, setViewYear] = useState(selected.getFullYear())
@@ -116,7 +138,7 @@ const LocalizedDatePicker: React.FC<DatePickerProps> = ({ value, min, onChange, 
   }
 
   return (
-    <div className="relative">
+    <div className="relative" ref={containerRef}>
       <button
         type="button"
         onClick={() => setOpen(o => !o)}
@@ -299,10 +321,12 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     const files = e.target.files
     if (!files || files.length === 0) return
     setError('')
+    const currentBytes = attachments.reduce((sum, a) => sum + (a.size || 0), 0)
     const { uploads, errors } = await readFilesAsUploads(
       files,
       attachments.length,
-      language
+      language,
+      currentBytes,
     )
     if (uploads.length > 0) {
       setAttachments(prev => [...prev, ...uploads])
@@ -312,6 +336,14 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     }
     e.target.value = ''
   }
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isSubmitting) onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose, isSubmitting])
 
   const selectedRoom = rooms.find(r => r.id === roomId)
 
@@ -467,7 +499,11 @@ export const BookingModal: React.FC<BookingModalProps> = ({
         })() ? (
           <div className="flex-1 p-8 flex flex-col items-center justify-center min-h-[300px]">
             <img src="/logo.png" alt="Hospital Logo" className="h-20 w-20 object-contain mb-4 drop-shadow-md" onError={(e) => { e.currentTarget.style.display = 'none' }} />
-            <h2 className="text-sm font-bold text-slate-700 dark:text-slate-200 mb-6">ระบบจองห้องประชุมโรงพยาบาลสามโคก</h2>
+            <h2 className="text-sm font-bold text-slate-700 dark:text-slate-200 mb-6">
+              {language === 'th'
+                ? 'ระบบจองห้องประชุมโรงพยาบาลสามโคก'
+                : 'Samkhok Hospital Meeting Room Booking System'}
+            </h2>
             <div className="w-full max-w-sm rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 p-5 text-center shadow-sm">
               <div className="flex items-center justify-center w-12 h-12 rounded-full bg-rose-100 dark:bg-rose-900/50 mx-auto mb-3">
                 <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6 text-rose-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -475,10 +511,22 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                 </svg>
               </div>
               <p className="text-sm font-bold text-rose-700 dark:text-rose-300 mb-1">
-                บัญชียังรอการอนุมัติ
+                {language === 'th' ? 'บัญชียังรอการอนุมัติ' : 'Account Pending Approval'}
               </p>
               <p className="text-xs text-rose-600/80 dark:text-rose-400/80 leading-relaxed">
-                กรุณาติดต่อผู้ดูแลระบบ (Admin)<br />เพื่อขอสิทธิ์ก่อนจองห้องประชุม
+                {language === 'th' ? (
+                  <>
+                    กรุณาติดต่อผู้ดูแลระบบ (Admin)
+                    <br />
+                    เพื่อขอสิทธิ์ก่อนจองห้องประชุม
+                  </>
+                ) : (
+                  <>
+                    Please wait for an Administrator to assign your department
+                    <br />
+                    before booking a meeting room.
+                  </>
+                )}
               </p>
             </div>
           </div>
@@ -797,8 +845,8 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                   </p>
                   <p className="text-[11px] text-slate-400">
                     {language === 'th'
-                      ? 'รองรับ PDF, Word, Excel, PowerPoint, รูปภาพ (สูงสุด 5 ไฟล์, ไฟล์ละไม่เกิน 8 MB)'
-                      : 'PDF, Word, Excel, PowerPoint, Images (up to 5 files, max 8 MB each)'}
+                      ? 'รองรับ PDF, Word, Excel, PowerPoint, รูปภาพ (สูงสุด 5 ไฟล์, ไฟล์ละไม่เกิน 8 MB, รวมไม่เกิน 15 MB)'
+                      : 'PDF, Word, Excel, PowerPoint, Images (up to 5 files, max 8 MB each, 15 MB total)'}
                   </p>
                 </button>
               )}

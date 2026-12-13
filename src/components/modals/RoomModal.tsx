@@ -1,7 +1,7 @@
-import React, { useState } from 'react'
-import { X, DoorOpen, AlertCircle } from 'lucide-react'
-import { Room } from '../../types'
-import { useApp } from '../../context/AppContext'
+import React, { useState, useEffect } from "react"
+import { X, DoorOpen, AlertCircle } from "lucide-react"
+import { Room } from "../../types"
+import { useApp } from "../../context/AppContext"
 
 interface RoomModalProps {
   room?: Room
@@ -31,47 +31,84 @@ export const RoomModal: React.FC<RoomModalProps> = ({ room, onClose }) => {
   const [error, setError] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isSubmitting) onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose, isSubmitting])
+
   const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
-    if (file) {
-      if (file.size > 10 * 1024 * 1024) {
-        setError(language === 'th' ? 'ไฟล์ภาพต้องมีขนาดไม่เกิน 10MB' : 'Image size must be less than 10MB')
-        return
-      }
-      const reader = new FileReader()
-      reader.onloadend = () => {
-        const img = new Image()
-        img.onload = () => {
-          const maxDim = 1200
-          let width = img.width
-          let height = img.height
-          if (width > maxDim || height > maxDim) {
-            if (width > height) {
-              height = Math.round((height * maxDim) / width)
-              width = maxDim
-            } else {
-              width = Math.round((width * maxDim) / height)
-              height = maxDim
-            }
-          }
-          const canvas = document.createElement('canvas')
-          canvas.width = width
-          canvas.height = height
-          const ctx = canvas.getContext('2d')
-          if (ctx) {
-            ctx.drawImage(img, 0, 0, width, height)
-            setImageUrl(canvas.toDataURL('image/jpeg', 0.85))
-          } else {
-            setImageUrl(reader.result as string)
-          }
-        }
-        img.onerror = () => {
-          setImageUrl(reader.result as string)
-        }
-        img.src = reader.result as string
-      }
-      reader.readAsDataURL(file)
+    e.target.value = ''
+    if (!file) return
+    setError('')
+    if (!['image/jpeg', 'image/jpg', 'image/png', 'image/webp'].includes(file.type)) {
+      setError(
+        language === 'th'
+          ? 'รองรับเฉพาะไฟล์รูปภาพ JPG, PNG หรือ WEBP เท่านั้น'
+          : 'Only JPG, PNG, or WEBP images are supported',
+      )
+      return
     }
+    if (file.size > 5 * 1024 * 1024) {
+      setError(
+        language === 'th'
+          ? 'ไฟล์ภาพต้องมีขนาดไม่เกิน 5MB'
+          : 'Image size must be less than 5MB',
+      )
+      return
+    }
+    const objectUrl = URL.createObjectURL(file)
+    const img = new Image()
+    img.onload = () => {
+      try {
+        const maxDim = 1200
+        let width = img.width
+        let height = img.height
+        if (width > maxDim || height > maxDim) {
+          if (width > height) {
+            height = Math.round((height * maxDim) / width)
+            width = maxDim
+          } else {
+            width = Math.round((width * maxDim) / height)
+            height = maxDim
+          }
+        }
+        const canvas = document.createElement('canvas')
+        canvas.width = width
+        canvas.height = height
+        const ctx = canvas.getContext('2d')
+        if (!ctx) {
+          setError(
+            language === 'th'
+              ? 'ไม่สามารถประมวลผลไฟล์ภาพนี้ได้'
+              : 'Could not process this image',
+          )
+          return
+        }
+        ctx.drawImage(img, 0, 0, width, height)
+        setImageUrl(canvas.toDataURL('image/jpeg', 0.84))
+      } catch {
+        setError(
+          language === 'th'
+            ? 'ไม่สามารถประมวลผลไฟล์ภาพนี้ได้'
+            : 'Could not process this image',
+        )
+      } finally {
+        URL.revokeObjectURL(objectUrl)
+      }
+    }
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl)
+      setError(
+        language === 'th'
+          ? 'ไฟล์ภาพเสียหายหรือไม่ใช่ไฟล์รูปภาพที่ถูกต้อง'
+          : 'Invalid or corrupted image file',
+      )
+    }
+    img.src = objectUrl
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -116,8 +153,14 @@ export const RoomModal: React.FC<RoomModalProps> = ({ room, onClose }) => {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/60 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="relative w-full max-w-lg max-h-[90vh] flex flex-col rounded-3xl bg-white dark:bg-slate-900 shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/60 backdrop-blur-sm animate-in fade-in duration-200"
+      onClick={() => !isSubmitting && onClose()}
+    >
+      <div
+        className="relative w-full max-w-lg max-h-[90vh] flex flex-col rounded-3xl bg-white dark:bg-slate-900 shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
         {/* Modal Header */}
         <div className="flex items-center justify-between px-4 sm:px-6 py-4 sm:py-5 border-b border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50">
           <div className="flex items-center gap-2.5">
@@ -162,10 +205,12 @@ export const RoomModal: React.FC<RoomModalProps> = ({ room, onClose }) => {
               <div className="flex-1">
                 <label className="cursor-pointer inline-flex items-center justify-center rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-4 py-2 text-xs font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition-all">
                   <span>{language === 'th' ? 'อัปโหลดรูปภาพ' : 'Upload Image'}</span>
-                  <input type="file" accept="image/*" onChange={handleImageChange} className="hidden" />
+                  <input type="file" accept="image/jpeg,image/png,image/webp" onChange={handleImageChange} className="hidden" />
                 </label>
                 <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-1.5">
-                  {language === 'th' ? 'รองรับ JPG, PNG ขนาดไม่เกิน 2MB' : 'Supports JPG, PNG up to 2MB'}
+                  {language === 'th'
+                    ? 'รองรับ JPG, PNG, WEBP ขนาดไม่เกิน 5MB (ย่อขนาดอัตโนมัติ)'
+                    : 'Supports JPG, PNG, WEBP up to 5MB (auto-resized)'}
                 </p>
               </div>
             </div>

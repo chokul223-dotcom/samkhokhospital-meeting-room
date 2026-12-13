@@ -8,23 +8,25 @@ const { authMiddleware, adminOnly } = require("../middleware/auth")
 const QUESTION_IDS = ["q1_1", "q1_2", "q1_3"]
 const MAX_SUGGESTION_LENGTH = 2000
 
-/** จำกัดการส่งแบบประเมิน: 10 ครั้ง / ชั่วโมง ต่อ IP (กันสแปม) */
+/** Hospital shared-NAT friendly rate limiter: 60 submissions / hr per IP */
 const submitLimiter = rateLimit({
   windowMs: 60 * 60 * 1000,
-  max: 10,
+  max: 60,
   standardHeaders: true,
   legacyHeaders: false,
-  message: { error: "Too many submissions, please try again later" },
+  message: { error: "ส่งแบบประเมินบ่อยเกินไป กรุณาลองใหม่ภายหลัง" },
 })
 
-/** อ่าน user จาก token ถ้ามี (ไม่บังคับ login) */
-function optionalUserId(req) {
+/** อ่าน user จาก access token ถ้ามี และตรวจว่าผู้ใช้ยังมีตัวตนใน DB (กัน FK crash) */
+async function resolveOptionalUserId(req) {
   const authHeader = req.headers["authorization"]
   const token = authHeader && authHeader.split(" ")[1]
   if (!token) return null
   try {
     const decoded = jwt.verify(token, process.env.JWT_SECRET)
-    return decoded?.id || null
+    if (!decoded?.id || decoded.type === "trusted_device") return null
+    const check = await pool.query("SELECT id FROM users WHERE id = $1", [decoded.id])
+    return check.rows[0]?.id || null
   } catch {
     return null
   }
@@ -53,9 +55,10 @@ router.post("/", submitLimiter, async (req, res) => {
       : null
 
   try {
+    const userId = await resolveOptionalUserId(req)
     const result = await pool.query(
       "INSERT INTO evaluations (user_id, answers, suggestion) VALUES ($1, $2, $3) RETURNING id",
-      [optionalUserId(req), JSON.stringify(cleanAnswers), cleanSuggestion],
+      [userId, JSON.stringify(cleanAnswers), cleanSuggestion],
     )
     res.json({ success: true, id: result.rows[0].id })
   } catch (err) {
@@ -92,6 +95,13 @@ router.get("/summary", authMiddleware, adminOnly, async (req, res) => {
       questions[qid] = { average: n ? sum / n : 0, count: n, distribution }
     }
 
+    const totalSuggestionsRes = await pool.query(
+      `SELECT COUNT(*)::int AS cnt
+         FROM evaluations
+        WHERE suggestion IS NOT NULL AND suggestion <> ''`,
+    )
+    const totalSuggestions = totalSuggestionsRes.rows[0].cnt
+
     const suggestionsRes = await pool.query(
       `SELECT e.id, e.suggestion, e.created_at, u.name AS user_name
          FROM evaluations e
@@ -103,6 +113,7 @@ router.get("/summary", authMiddleware, adminOnly, async (req, res) => {
 
     res.json({
       total,
+      totalSuggestions,
       questions,
       suggestions: suggestionsRes.rows.map((s) => ({
         id: s.id,

@@ -1,4 +1,4 @@
-import React from "react"
+import React, { useEffect } from "react"
 import { X, Calendar } from "lucide-react"
 import { Room } from "../../types"
 import { useApp } from "../../context/AppContext"
@@ -21,6 +21,14 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
   onOpenBookingModal,
 }) => {
   const { t, language, rooms } = useApp()
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose()
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [onClose])
 
   if (!room) return null
 
@@ -199,3 +207,4 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
     </div>
   )
 }
+export default RoomDetailModal

@@ -73,10 +73,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const { t, language, rooms, bookings, currentUser } = useApp()
   const isAdmin = currentUser?.role === "admin"
 
-  const today = new Date()
+  const [today, setToday] = useState(() => new Date())
+  useEffect(() => {
+    const timer = setInterval(() => setToday(new Date()), 60_000)
+    return () => clearInterval(timer)
+  }, [])
   const todayYear = today.getFullYear()
   const todayMonth = today.getMonth() // 0-11
   const todayDateStr = toLocalDateStr(today)
+
+  const getRoomColorById = (roomId: string) => {
+    const idx = rooms.findIndex((r) => r.id === roomId)
+    return getRoomColor(roomId, idx >= 0 ? idx : undefined)
+  }
 
   const [currentYear, setCurrentYear] = useState(todayYear)
   const [currentMonth, setCurrentMonth] = useState(todayMonth)
@@ -539,12 +548,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
                       {/* Quick add booking button on cell hover (desktop/tablet) */}
                       <button
+                        type="button"
                         onClick={(e) => {
                           e.stopPropagation()
                           onOpenBookingModal(undefined, cell.dateStr)
                         }}
                         className="hidden sm:inline-flex opacity-0 group-hover:opacity-100 p-0.5 rounded-md hover:bg-blue-100 dark:hover:bg-blue-900/60 text-blue-600 dark:text-blue-400 transition-opacity cursor-pointer"
-                        title={`จองห้องสำหรับวันที่ ${cell.dateStr}`}
+                        title={
+                          language === "th"
+                            ? `จองห้องสำหรับวันที่ ${cell.dateStr}`
+                            : `Book room for ${cell.dateStr}`
+                        }
                       >
                         <Plus className="h-3.5 w-3.5" />
                       </button>
@@ -553,12 +567,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     {/* Booking Pills List */}
                     <div className="flex-1 space-y-0.5 sm:space-y-1 mt-1 overflow-hidden relative">
                       {cellBookings.slice(0, 1).map((b) => {
-                        const roomCol = getRoomColor(b.roomId)
-                        
-                        let timeLabel = t.timeSlot || "ช่วงเวลา"
-                        if (b.startTime < "12:00" && b.endTime <= "12:00") timeLabel = t.morning || "เช้า"
-                        else if (b.startTime >= "12:00") timeLabel = t.afternoon || "บ่าย"
-                        else if (b.startTime < "12:00" && b.endTime > "12:00") timeLabel = t.fullDay || "ทั้งวัน"
+                        const roomCol = getRoomColorById(b.roomId)
+
+                        let timeLabel = t.timeSlot || (language === "th" ? "ช่วงเวลา" : "Session")
+                        if (b.startTime < "12:00" && b.endTime <= "12:00") timeLabel = t.morning || (language === "th" ? "เช้า" : "Morning")
+                        else if (b.startTime >= "12:00") timeLabel = t.afternoon || (language === "th" ? "บ่าย" : "Afternoon")
+                        else if (b.startTime < "12:00" && b.endTime > "12:00") timeLabel = t.fullDay || (language === "th" ? "ทั้งวัน" : "All Day")
 
                         return (
                           <button
@@ -574,7 +588,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                               }
                             }}
                             className={`w-full text-left rounded sm:rounded-md px-1 sm:px-1.5 py-0.5 sm:py-1 text-[9px] sm:text-[11px] font-semibold ${roomCol.bgClass} ${roomCol.textClass} shadow-2xs hover:opacity-90 sm:hover:scale-[1.01] transition-all truncate block cursor-pointer leading-tight`}
-                            title={`เวลา ${b.startTime} - ${b.endTime} น.: ${b.purpose}`}
+                            title={
+                              language === "th"
+                                ? `เวลา ${b.startTime} - ${b.endTime} น.: ${b.purpose}`
+                                : `${b.startTime} - ${b.endTime}: ${b.purpose}`
+                            }
                           >
                             <span className="sm:hidden truncate block">
                               {timeLabel}
@@ -669,7 +687,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <CalendarDayPopover
           date={popoverDate}
           bookings={popoverBookings}
-          getRoomColor={getRoomColor}
+          getRoomColor={getRoomColorById}
           onClose={() => { setPopoverDate(null); setPopoverBookings([]) }}
           onBookingClick={(b) => { setInspectingBooking(b); setPopoverDate(null); setPopoverBookings([]) }}
           formatHeaderDate={formatHeaderDate}

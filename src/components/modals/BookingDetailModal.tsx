@@ -133,7 +133,8 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
   const [editPurpose, setEditPurpose] = useState("")
   const [editChairman, setEditChairman] = useState("")
   const [editAttendees, setEditAttendees] = useState<string>("")
-  const [editOnlineMeeting, setEditOnlineMeeting] = useState("")
+  const [editOnlineMeeting, setEditOnlineMeeting] = useState("none")
+  const [editOnlineMeetingOther, setEditOnlineMeetingOther] = useState("")
   const [editContactPerson, setEditContactPerson] = useState("")
   const [editLinks, setEditLinks] = useState<{ title: string; url: string }[]>([])
   const [newLinkTitle, setNewLinkTitle] = useState("")
@@ -141,6 +142,29 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
   const [newAttachments, setNewAttachments] = useState<BookingAttachmentUpload[]>([])
   const [removeAttachmentIds, setRemoveAttachmentIds] = useState<string[]>([])
   const fileInputRef = useRef<HTMLInputElement>(null)
+
+  const PRESET_ONLINE_SYSTEMS = ["Zoom", "Google Meet", "WebEx", "MS Teams"]
+
+  const syncEditFieldsFromBooking = (b: Booking) => {
+    setEditPurpose(b.purpose || "")
+    setEditChairman(b.chairman || "")
+    setEditAttendees(b.attendees ? String(b.attendees) : "")
+    const rawOnline = (b.onlineMeeting || "").trim()
+    if (!rawOnline || rawOnline === "ไม่ใช้ระบบออนไลน์" || rawOnline === "none") {
+      setEditOnlineMeeting("none")
+      setEditOnlineMeetingOther("")
+    } else if (PRESET_ONLINE_SYSTEMS.includes(rawOnline)) {
+      setEditOnlineMeeting(rawOnline)
+      setEditOnlineMeetingOther("")
+    } else {
+      setEditOnlineMeeting("other")
+      setEditOnlineMeetingOther(rawOnline)
+    }
+    setEditContactPerson(b.contactPerson || "")
+    setEditLinks(b.relatedLinks || [])
+    setNewAttachments([])
+    setRemoveAttachmentIds([])
+  }
 
   // File loading & in-app preview state
   const [loadingAttId, setLoadingAttId] = useState<string | null>(null)
@@ -150,22 +174,26 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
     objectUrl: string
   } | null>(null)
 
+  // Only sync form values from server updates when NOT actively editing (prevents SSE wiping admin drafts)
   useEffect(() => {
-    if (booking) {
-      setEditPurpose(booking.purpose || "")
-      setEditChairman(booking.chairman || "")
-      setEditAttendees(booking.attendees ? String(booking.attendees) : "")
-      setEditOnlineMeeting(
-        booking.onlineMeeting && booking.onlineMeeting !== ""
-          ? booking.onlineMeeting
-          : "none",
-      )
-      setEditContactPerson(booking.contactPerson || "")
-      setEditLinks(booking.relatedLinks || [])
-      setNewAttachments([])
-      setRemoveAttachmentIds([])
+    if (booking && !isEditing) {
+      syncEditFieldsFromBooking(booking)
     }
-  }, [booking])
+  }, [booking, isEditing])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (previewFile) {
+          setPreviewFile(null)
+        } else if (!isSaving) {
+          onClose()
+        }
+      }
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [previewFile, isSaving, onClose])
 
   // Clean up blob object URL when closing preview
   useEffect(() => {
@@ -192,8 +220,8 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
       : currentUser?.id === booking.userId
         ? currentUser
         : undefined)
-  const roomColor = getRoomColor(booking.roomId)
   const roomIndex = rooms.findIndex((r) => r.id === booking.roomId)
+  const roomColor = getRoomColor(booking.roomId, roomIndex >= 0 ? roomIndex : undefined)
   const roomImgSrc = room?.imageUrl || getRoomImage(booking.roomId, roomIndex)
 
   const formatDisplayDate = (dStr: string) => {
@@ -210,28 +238,50 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
 
   const handleCancelEdit = () => {
     setIsEditing(false)
-    setEditPurpose(booking.purpose || "")
-    setEditChairman(booking.chairman || "")
-    setEditAttendees(booking.attendees ? String(booking.attendees) : "")
-    setEditOnlineMeeting(
-      booking.onlineMeeting && booking.onlineMeeting !== ""
-        ? booking.onlineMeeting
-        : "none",
-    )
-    setEditContactPerson(booking.contactPerson || "")
-    setEditLinks(booking.relatedLinks || [])
+    syncEditFieldsFromBooking(booking)
     setNewLinkTitle("")
     setNewLinkUrl("")
-    setNewAttachments([])
-    setRemoveAttachmentIds([])
   }
 
   const handleSave = async () => {
+    if (!editPurpose.trim()) {
+      showToast(
+        isTh ? "กรุณาระบุหัวข้อ/วัตถุประสงค์การประชุม" : "Please enter a meeting purpose",
+        "warning",
+      )
+      return
+    }
+    if (editOnlineMeeting === "other" && !editOnlineMeetingOther.trim()) {
+      showToast(
+        isTh ? "กรุณาระบุชื่อระบบออนไลน์" : "Please specify the online meeting system",
+        "warning",
+      )
+      return
+    }
+
+    const parsedAttendees = Number(editAttendees)
+    if (!editAttendees.trim() || !Number.isFinite(parsedAttendees) || parsedAttendees < 1) {
+      showToast(
+        isTh ? "กรุณาระบุจำนวนผู้เข้าร่วมอย่างน้อย 1 คน" : "Please specify at least 1 attendee",
+        "warning",
+      )
+      return
+    }
+    if (room && parsedAttendees > room.capacity) {
+      showToast(
+        isTh
+          ? `จำนวนผู้เข้าร่วมเกินความจุห้อง (${room.capacity} คน)`
+          : `Attendees exceed room capacity (${room.capacity})`,
+        "warning",
+      )
+      return
+    }
+
     const finalLinks = [...editLinks]
     if (newLinkUrl.trim()) {
       const normalized = normalizeLinkUrl(newLinkUrl)
       if (!normalized) {
-        showToast(isTh ? "รูปแบบลิงก์ไม่ถูกต้อง" : "Invalid URL format")
+        showToast(isTh ? "รูปแบบลิงก์ไม่ถูกต้อง" : "Invalid URL format", "warning")
         return
       }
       finalLinks.push({ title: newLinkTitle.trim() || normalized, url: normalized })
@@ -239,18 +289,18 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
 
     setIsSaving(true)
     try {
-      const parsedAttendees = Number(editAttendees)
-      if (!editAttendees.trim() || !Number.isFinite(parsedAttendees) || parsedAttendees < 1) {
-        showToast(isTh ? "กรุณาระบุจำนวนผู้เข้าร่วมอย่างน้อย 1 คน" : "Please specify at least 1 attendee")
-        setIsSaving(false)
-        return
-      }
+      const resolvedOnlineMeeting =
+        editOnlineMeeting === "none"
+          ? ""
+          : editOnlineMeeting === "other"
+            ? editOnlineMeetingOther.trim()
+            : editOnlineMeeting.trim()
+
       await handleUpdateBooking(booking.id, {
         purpose: editPurpose.trim(),
         chairman: editChairman.trim(),
         attendees: Math.floor(parsedAttendees),
-        onlineMeeting:
-          editOnlineMeeting === "none" ? "" : editOnlineMeeting.trim(),
+        onlineMeeting: resolvedOnlineMeeting,
         contactPerson: editContactPerson.trim(),
         relatedLinks: finalLinks,
         newAttachments: newAttachments.length > 0 ? newAttachments : undefined,
@@ -290,19 +340,23 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
   const handleEditFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files
     if (!files || files.length === 0) return
-    const existingActiveCount = (booking.attachments || []).filter(
+    const existingActive = (booking.attachments || []).filter(
       (a) => !removeAttachmentIds.includes(a.id),
-    ).length
+    )
+    const currentTotalBytes =
+      existingActive.reduce((sum, a) => sum + (a.size || 0), 0) +
+      newAttachments.reduce((sum, a) => sum + (a.size || 0), 0)
     const { uploads, errors } = await readFilesAsUploads(
       files,
-      existingActiveCount + newAttachments.length,
+      existingActive.length + newAttachments.length,
       language,
+      currentTotalBytes,
     )
     if (uploads.length > 0) {
       setNewAttachments((prev) => [...prev, ...uploads])
     }
     if (errors.length > 0) {
-      showToast(errors[0])
+      showToast(errors[0], "warning")
     }
     e.target.value = ""
   }
@@ -429,6 +483,11 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                     ({isTh ? "ปฏิเสธ" : "Rejected"})
                   </span>
                 )}
+                {booking.status === "cancelled" && (
+                  <span className="ml-1.5 sm:ml-2 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                    ({isTh ? "ยกเลิก" : "Cancelled"})
+                  </span>
+                )}
               </h3>
             </div>
             <div className="flex items-center gap-2 flex-none">
@@ -497,7 +556,7 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                         </span>
                         <span className="flex-1 truncate">{eq}</span>
                         <span className="hidden md:inline text-slate-400 text-[11px]">
-                          1 หน่วย
+                          {isTh ? "1 หน่วย" : "1 unit"}
                         </span>
                       </li>
                     ))}
@@ -524,11 +583,13 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                     </p>
                   )}
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                    {formatDisplayDate(booking.date)} เวลา {booking.startTime} -{" "}
-                    {booking.endTime} น.
+                    {formatDisplayDate(booking.date)}{" "}
+                    {isTh ? "เวลา" : "at"} {booking.startTime} -{" "}
+                    {booking.endTime}
+                    {isTh ? " น." : ""}
                   </p>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    ณ {formatRoomName(room, language)}
+                    {isTh ? "ณ" : "Room:"} {formatRoomName(room, language)}
                   </p>
                   <p className="text-xs text-slate-400 dark:text-slate-500">
                     {formatRoomLocation(room?.location, language)}
@@ -611,22 +672,37 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                         </ul>
                       }
                       editing={
-                        <select
-                          value={editOnlineMeeting}
-                          onChange={(e) => setEditOnlineMeeting(e.target.value)}
-                          className={inputClass}
-                        >
-                          <option value="none">
-                            {isTh ? "ไม่ใช้ระบบออนไลน์" : "None"}
-                          </option>
-                          <option value="Zoom">Zoom</option>
-                          <option value="Google Meet">Google Meet</option>
-                          <option value="WebEx">WebEx</option>
-                          <option value="MS Teams">MS Teams</option>
-                          <option value="อื่นๆ (โปรดระบุในรายละเอียด)">
-                            {isTh ? "อื่นๆ" : "Other"}
-                          </option>
-                        </select>
+                        <div className="space-y-1.5">
+                          <select
+                            value={editOnlineMeeting}
+                            onChange={(e) => setEditOnlineMeeting(e.target.value)}
+                            className={inputClass}
+                          >
+                            <option value="none">
+                              {isTh ? "ไม่ใช้ระบบออนไลน์" : "None"}
+                            </option>
+                            <option value="Zoom">Zoom</option>
+                            <option value="Google Meet">Google Meet</option>
+                            <option value="WebEx">WebEx</option>
+                            <option value="MS Teams">MS Teams</option>
+                            <option value="other">
+                              {isTh ? "อื่นๆ (ระบุชื่อระบบ)" : "Other (specify)"}
+                            </option>
+                          </select>
+                          {editOnlineMeeting === "other" && (
+                            <input
+                              type="text"
+                              value={editOnlineMeetingOther}
+                              onChange={(e) =>
+                                setEditOnlineMeetingOther(e.target.value)
+                              }
+                              placeholder={
+                                isTh ? "ระบุชื่อระบบออนไลน์..." : "Specify system..."
+                              }
+                              className={inputClass}
+                            />
+                          )}
+                        </div>
                       }
                     />
 
@@ -786,7 +862,8 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                       value={
                         <span className="font-semibold flex items-center gap-1">
                           <Clock className="h-3.5 w-3.5 text-indigo-500" />
-                          {booking.startTime} – {booking.endTime} น.
+                          {booking.startTime} – {booking.endTime}
+                          {isTh ? " น." : ""}
                         </span>
                       }
                     />
@@ -1103,17 +1180,6 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
               <div className="flex items-center gap-2 flex-none">
                 <a
                   href={previewFile.objectUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 px-3 py-1.5 text-xs font-bold text-slate-700 dark:text-slate-200 transition-colors"
-                >
-                  <ExternalLink className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">
-                    {isTh ? "เปิดแท็บใหม่" : "New Tab"}
-                  </span>
-                </a>
-                <a
-                  href={previewFile.objectUrl}
                   download={previewFile.name}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-purple-600 hover:bg-purple-700 px-3 py-1.5 text-xs font-bold text-white transition-colors"
                 >
@@ -1141,6 +1207,7 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                 <iframe
                   src={previewFile.objectUrl}
                   title={previewFile.name}
+                  sandbox=""
                   className="w-full h-full rounded-xl bg-white border border-slate-200 dark:border-slate-700"
                 />
               )}

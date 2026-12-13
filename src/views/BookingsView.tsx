@@ -115,6 +115,9 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
   const [dateFilter, setDateFilter] = useState("")
   const [searchQuery, setSearchQuery] = useState("")
   const [selectedBooking, setSelectedBooking] = useState<Booking | null>(null)
+  const [showClearAllModal, setShowClearAllModal] = useState(false)
+  const [clearAllConfirmText, setClearAllConfirmText] = useState("")
+  const [isClearingAll, setIsClearingAll] = useState(false)
 
   const myBookings = useMemo(() => {
     return isAdmin
@@ -325,14 +328,12 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
 
             {isAdmin && bookings.length > 0 && (
               <button
-                onClick={() =>
-                  onOpenConfirmModal({
-                    title: t.deleteAllBookings,
-                    message: t.confirmDeleteAllBookings,
-                    onConfirm: handleClearAllBookings,
-                  })
-                }
-                className="flex items-center gap-1.5 rounded-2xl bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-900/50 border border-rose-200 dark:border-rose-900/60 px-3.5 py-2 text-xs font-bold transition-colors"
+                type="button"
+                onClick={() => {
+                  setClearAllConfirmText("")
+                  setShowClearAllModal(true)
+                }}
+                className="flex items-center gap-1.5 rounded-2xl bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-900/50 border border-rose-200 dark:border-rose-900/60 px-3.5 py-2 text-xs font-bold transition-colors cursor-pointer"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">{t.deleteAllBookings}</span>
@@ -581,6 +582,86 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
         booking={selectedBooking}
         onClose={() => setSelectedBooking(null)}
       />
+
+      {/* Typed Confirmation Modal for Destructive "Clear All Bookings" */}
+      {showClearAllModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm animate-in fade-in duration-150"
+          onClick={() => !isClearingAll && setShowClearAllModal(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-900/60 shadow-2xl p-6 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="flex h-11 w-11 flex-none items-center justify-center rounded-2xl bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400">
+                <Trash2 className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                  {t.deleteAllBookings}
+                </h3>
+                <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 leading-relaxed">
+                  {language === "th"
+                    ? `การดำเนินการนี้จะลบรายการจองทั้งหมด (${bookings.length} รายการ) รวมถึงเอกสารแนบอย่างถาวรและไม่สามารถกู้คืนได้`
+                    : `This will permanently delete all ${bookings.length} bookings and their attachments. This action cannot be undone.`}
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                {language === "th"
+                  ? "พิมพ์คำว่า DELETE เพื่อยืนยัน"
+                  : "Type DELETE to confirm"}
+              </label>
+              <input
+                type="text"
+                value={clearAllConfirmText}
+                onChange={(e) => setClearAllConfirmText(e.target.value)}
+                placeholder="DELETE"
+                autoComplete="off"
+                className="w-full rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-3.5 py-2.5 text-sm font-mono font-bold text-slate-900 dark:text-white focus:border-rose-500 focus:outline-none focus:ring-2 focus:ring-rose-500/20"
+              />
+            </div>
+
+            <div className="flex gap-2.5 pt-2">
+              <button
+                type="button"
+                disabled={isClearingAll}
+                onClick={() => setShowClearAllModal(false)}
+                className="flex-1 rounded-xl border border-slate-200 dark:border-slate-700 py-2.5 text-xs font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                {t.cancelBtn}
+              </button>
+              <button
+                type="button"
+                disabled={
+                  isClearingAll || clearAllConfirmText.trim().toUpperCase() !== "DELETE"
+                }
+                onClick={async () => {
+                  setIsClearingAll(true)
+                  try {
+                    await handleClearAllBookings()
+                    setShowClearAllModal(false)
+                  } finally {
+                    setIsClearingAll(false)
+                  }
+                }}
+                className="flex-1 rounded-xl bg-rose-600 hover:bg-rose-700 py-2.5 text-xs font-bold text-white shadow-md shadow-rose-600/30 disabled:opacity-40 cursor-pointer transition-all"
+              >
+                {isClearingAll
+                  ? language === "th"
+                    ? "กำลังลบ..."
+                    : "Deleting..."
+                  : language === "th"
+                    ? "ยืนยันลบทั้งหมด"
+                    : "Delete All"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   ) 
 }

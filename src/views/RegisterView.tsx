@@ -21,11 +21,12 @@ import { VideoWidget } from "../components/common/VideoWidget"
 import { DoctorWaiAvatar } from "../components/common/DoctorWaiAvatar"
 
 export const RegisterView: React.FC = () => {
-  const { t, handleRegisterUser, users } = useApp()
+  const { t, language, handleRegisterUser } = useApp()
+  const th = language === "th"
   const navigate = useNavigate()
 
   // ── Register state ──
-  const [regUsername, setRegUsername] = useState("")
+  const [regEmail, setRegEmail] = useState("")
   const [regPassword, setRegPassword] = useState("")
   const [regConfirm, setRegConfirm] = useState("")
   const [regFullName, setRegFullName] = useState("")
@@ -64,64 +65,99 @@ export const RegisterView: React.FC = () => {
     setRegError("")
     setRegSuccess("")
 
-    // 1. รูปแบบอีเมลถูกต้อง
+    const emailClean = regEmail.trim().toLowerCase()
     const emailRegex = /^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}$/
-    if (!emailRegex.test(regUsername.trim())) {
-      setRegError("รูปแบบอีเมลไม่ถูกต้อง กรุณาระบุอีเมลที่มีอยู่จริง เช่น name@example.com")
+    if (!emailRegex.test(emailClean)) {
+      setRegError(
+        th
+          ? "รูปแบบอีเมลไม่ถูกต้อง กรุณาระบุอีเมลที่มีอยู่จริง เช่น name@hospital.go.th"
+          : "Invalid email format. Please provide a valid email address.",
+      )
       return
     }
 
-    // 2. โดเมนต้องไม่ใช่โดเมนปลอม
-    const domain = regUsername.trim().split("@")[1]?.toLowerCase() || ""
-    const fakeDomains = ["test.com", "fake.com", "example.com", "dummy.com", "temp.com", "mailinator.com", "guerrillamail.com", "throwam.com", "yopmail.com", "trashmail.com"]
+    const domain = emailClean.split("@")[1] || ""
+    const fakeDomains = [
+      "test.com",
+      "fake.com",
+      "example.com",
+      "dummy.com",
+      "temp.com",
+      "mailinator.com",
+      "guerrillamail.com",
+      "throwam.com",
+      "yopmail.com",
+      "trashmail.com",
+    ]
     if (fakeDomains.includes(domain)) {
-      setRegError("กรุณาใช้อีเมลที่มีอยู่จริง ไม่อนุญาตให้ใช้อีเมลชั่วคราวหรืออีเมลทดสอบ")
+      setRegError(
+        th
+          ? "กรุณาใช้อีเมลที่มีอยู่จริง ไม่อนุญาตให้ใช้อีเมลชั่วคราวหรืออีเมลทดสอบ"
+          : "Disposable or test email domains are not permitted.",
+      )
       return
     }
 
-    // 3. ตรวจสอบอีเมลซ้ำ
-    const emailExists = users.some(
-      (u) => (u.email?.toLowerCase() === regUsername.trim().toLowerCase()) || (u.username.toLowerCase() === regUsername.trim().toLowerCase())
-    )
-    if (emailExists) {
-      setRegError("อีเมลนี้มีผู้ใช้งานลงทะเบียนแล้ว กรุณาใช้อีเมลอื่น")
-      return
-    }
-
-    // 4. ตรวจสอบชื่อซ้ำ
-    const nameExists = users.some(
-      (u) => u.name.trim().toLowerCase() === regFullName.trim().toLowerCase()
-    )
-    if (nameExists) {
-      setRegError("ชื่อ-นามสกุลนี้มีผู้ใช้งานในระบบแล้ว หากเป็นบัญชีของคุณกรุณาเข้าสู่ระบบ หรือติดต่อผู้ดูแลระบบ")
-      return
-    }
-
-    if (regPassword !== regConfirm) {
-      setRegError("รหัสผ่านและยืนยันรหัสผ่านไม่ตรงกัน")
-      return
-    }
-    if (!acceptPolicy) {
-      setRegError("กรุณายอมรับนโยบายความเป็นส่วนตัวก่อนสมัครสมาชิก")
+    if (!regFullName.trim()) {
+      setRegError(th ? "กรุณาระบุชื่อ-นามสกุล" : "Please enter your full name")
       return
     }
     if (regPassword.length < 6) {
-      setRegError("รหัสผ่านต้องมีอย่างน้อย 6 ตัวอักษร")
+      setRegError(
+        th
+          ? "รหัสผ่านต้องมีอย่างน้อย 6 ตัวอักษร"
+          : "Password must be at least 6 characters",
+      )
+      return
+    }
+    if (regPassword !== regConfirm) {
+      setRegError(
+        th
+          ? "รหัสผ่านและยืนยันรหัสผ่านไม่ตรงกัน"
+          : "Password and confirmation do not match",
+      )
+      return
+    }
+    if (!acceptPolicy) {
+      setRegError(
+        th
+          ? "กรุณายอมรับนโยบายความเป็นส่วนตัวก่อนสมัครสมาชิก"
+          : "Please accept the Privacy Policy before registering",
+      )
       return
     }
 
     setRegLoading(true)
     try {
-      await handleRegisterUser({ email: regUsername, username: regUsername.split("@")[0], password: regPassword, name: regFullName })
-      setRegSuccess("สมัครสมาชิกสำเร็จ! กรุณารอการอนุมัติจากผู้ดูแลระบบก่อนเข้าสู่ระบบ")
+      // Let backend assign full normalized email as username to avoid prefix collisions
+      await handleRegisterUser({
+        email: emailClean,
+        password: regPassword,
+        name: regFullName.trim(),
+      })
+      setRegSuccess(
+        th
+          ? "สมัครสมาชิกสำเร็จ! คุณสามารถเข้าสู่ระบบได้ทันที และรอผู้ดูแลระบบอนุมัติสิทธิ์ก่อนทำการจองห้องประชุม"
+          : "Registration successful! You can sign in now while awaiting admin approval to book rooms.",
+      )
       setTimeout(() => {
-        navigate("/login", { state: { prefillEmail: regUsername } })
+        navigate("/login", { state: { prefillEmail: emailClean } })
       }, 2000)
     } catch (err: any) {
-      if (err.message?.includes("already exists")) {
-        setRegError("อีเมลหรือชื่อผู้ใช้นี้มีในระบบแล้ว กรุณาใช้อีเมลอื่น")
+      const msg = err?.message || ""
+      if (msg.includes("already exists") || msg.includes("มีอยู่ในระบบแล้ว")) {
+        setRegError(
+          th
+            ? "อีเมลนี้มีผู้ใช้งานลงทะเบียนแล้ว กรุณาใช้อีเมลอื่นหรือเข้าสู่ระบบ"
+            : "This email is already registered. Please sign in or use another email.",
+        )
       } else {
-        setRegError("ไม่สามารถสมัครสมาชิกได้ในขณะนี้ กรุณาตรวจสอบการเชื่อมต่อแล้วลองใหม่อีกครั้ง")
+        setRegError(
+          msg ||
+            (th
+              ? "ไม่สามารถสมัครสมาชิกได้ในขณะนี้ กรุณาตรวจสอบการเชื่อมต่อแล้วลองใหม่อีกครั้ง"
+              : "Unable to register right now. Please check your connection and try again."),
+        )
       }
     } finally {
       setRegLoading(false)
@@ -148,7 +184,7 @@ export const RegisterView: React.FC = () => {
           <div className="flex items-center gap-1.5 sm:gap-2 md:gap-4 flex-none">
             <div className="hidden lg:flex items-center gap-2 text-sky-900 dark:text-sky-200 bg-white/85 dark:bg-slate-800/90 px-3.5 py-2 rounded-full border border-sky-200/80 dark:border-slate-700 text-xs md:text-sm font-bold shadow-xs">
               <Phone className="h-4 w-4 text-sky-600 dark:text-sky-400" />
-              <span>{t.phoneLabel} : 02-199-3791-2</span>
+              <span>{t.phoneLabel} : 02-581-2085</span>
             </div>
             <button
               type="button"
@@ -156,7 +192,7 @@ export const RegisterView: React.FC = () => {
               className="flex items-center gap-1 bg-blue-600 hover:bg-blue-700 text-white px-2.5 sm:px-3 py-1.5 rounded-full text-[11px] sm:text-xs font-bold shadow-xs transition-all cursor-pointer"
             >
               <span>←</span>
-              <span>{t.homeNav || "หน้าหลัก"}</span>
+              <span>{t.homeNav || (th ? "หน้าหลัก" : "Home")}</span>
             </button>
             <div className="flex items-center gap-1 sm:gap-1.5 md:gap-2.5">
               <LanguageSwitcher variant="floating" />
@@ -202,7 +238,6 @@ export const RegisterView: React.FC = () => {
 
         {/* ─── Card ─── */}
         <div className="relative z-20 w-full max-w-md rounded-3xl bg-white/95 dark:bg-slate-900/90 p-5 sm:p-8 shadow-2xl backdrop-blur-xl border border-white/20 dark:border-slate-800/80 animate-in fade-in zoom-in-95 duration-300 my-auto">
-
           {/* Logo */}
           <div className="text-center mb-5">
             <div className="mx-auto mb-3 flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-tr from-green-600 to-teal-500 p-1 shadow-lg shadow-green-600/25">
@@ -211,20 +246,34 @@ export const RegisterView: React.FC = () => {
             <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">{t.appName}</p>
           </div>
 
-          {/* Register Form */}
           <h2 className="text-xl font-black tracking-tight text-slate-900 dark:text-white text-center mb-5 flex items-center justify-center gap-2">
             <UserPlus className="h-5 w-5 text-green-600" />
-            สมัครสมาชิก
+            {th ? "สมัครสมาชิก" : "Create Account"}
           </h2>
+
           <form onSubmit={handleRegister} className="space-y-3">
             <div className="relative">
               <Mail className="pointer-events-none absolute left-4 top-3.5 h-4 w-4 text-slate-400" />
-              <input type="email" value={regUsername} onChange={(e) => setRegUsername(e.target.value)} placeholder="อีเมล" required className={inputClass} />
+              <input
+                type="email"
+                value={regEmail}
+                onChange={(e) => setRegEmail(e.target.value)}
+                placeholder={th ? "อีเมล" : "Email address"}
+                required
+                className={inputClass}
+              />
             </div>
 
             <div className="relative">
               <Lock className="pointer-events-none absolute left-4 top-3.5 h-4 w-4 text-slate-400" />
-              <input type={showRegPass ? "text" : "password"} value={regPassword} onChange={(e) => setRegPassword(e.target.value)} placeholder="รหัสผ่าน" required className={`${inputClass} pr-12`} />
+              <input
+                type={showRegPass ? "text" : "password"}
+                value={regPassword}
+                onChange={(e) => setRegPassword(e.target.value)}
+                placeholder={th ? "รหัสผ่าน (อย่างน้อย 6 ตัวอักษร)" : "Password (min 6 characters)"}
+                required
+                className={`${inputClass} pr-12`}
+              />
               <button type="button" onClick={() => setShowRegPass((v) => !v)} className="absolute right-4 top-3.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer">
                 {showRegPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
               </button>
@@ -232,7 +281,14 @@ export const RegisterView: React.FC = () => {
 
             <div className="relative">
               <Lock className="pointer-events-none absolute left-4 top-3.5 h-4 w-4 text-slate-400" />
-              <input type={showRegConfirm ? "text" : "password"} value={regConfirm} onChange={(e) => setRegConfirm(e.target.value)} placeholder="ยืนยันรหัสผ่าน" required className={`${inputClass} pr-12`} />
+              <input
+                type={showRegConfirm ? "text" : "password"}
+                value={regConfirm}
+                onChange={(e) => setRegConfirm(e.target.value)}
+                placeholder={th ? "ยืนยันรหัสผ่าน" : "Confirm password"}
+                required
+                className={`${inputClass} pr-12`}
+              />
               <button type="button" onClick={() => setShowRegConfirm((v) => !v)} className="absolute right-4 top-3.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer">
                 {showRegConfirm ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
               </button>
@@ -240,7 +296,14 @@ export const RegisterView: React.FC = () => {
 
             <div className="relative">
               <UserIcon className="pointer-events-none absolute left-4 top-3.5 h-4 w-4 text-slate-400" />
-              <input type="text" value={regFullName} onChange={(e) => setRegFullName(e.target.value)} placeholder="ชื่อ นามสกุล" required className={inputClass} />
+              <input
+                type="text"
+                value={regFullName}
+                onChange={(e) => setRegFullName(e.target.value)}
+                placeholder={th ? "ชื่อ - นามสกุล" : "Full Name"}
+                required
+                className={inputClass}
+              />
             </div>
 
             {/* Accept Policy */}
@@ -252,14 +315,14 @@ export const RegisterView: React.FC = () => {
                 className="mt-0.5 h-4 w-4 rounded border-slate-300 text-green-600 focus:ring-green-500 cursor-pointer flex-none"
               />
               <span className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                ยอมรับข้อตกลง{" "}
+                {th ? "ยอมรับข้อตกลง" : "I accept the"}{" "}
                 <button
                   type="button"
                   onClick={() => setShowPrivacy(true)}
                   className="font-bold text-green-700 dark:text-green-400 hover:underline cursor-pointer inline-flex items-center gap-1"
                 >
                   <FileText className="h-3 w-3" />
-                  นโยบายความเป็นส่วนตัว
+                  {th ? "นโยบายความเป็นส่วนตัว (PDPA)" : "Privacy Policy (PDPA)"}
                 </button>
               </span>
             </label>
@@ -276,16 +339,32 @@ export const RegisterView: React.FC = () => {
               </div>
             )}
 
-            <button type="submit" disabled={regLoading} className="w-full flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-green-600 to-teal-600 py-3.5 text-sm font-bold text-white shadow-lg shadow-green-600/30 hover:from-green-700 hover:to-teal-700 active:scale-[0.99] transition-all disabled:opacity-50 cursor-pointer">
+            <button
+              type="submit"
+              disabled={regLoading}
+              className="w-full flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-green-600 to-teal-600 py-3.5 text-sm font-bold text-white shadow-lg shadow-green-600/30 hover:from-green-700 hover:to-teal-700 active:scale-[0.99] transition-all disabled:opacity-50 cursor-pointer"
+            >
               <UserPlus className="h-4 w-4" />
-              <span>{regLoading ? "กำลังสมัคร..." : "สมัครสมาชิก"}</span>
+              <span>
+                {regLoading
+                  ? th
+                    ? "กำลังสมัคร..."
+                    : "Registering..."
+                  : th
+                    ? "สมัครสมาชิก"
+                    : "Register"}
+              </span>
             </button>
           </form>
 
           <p className="text-center text-xs text-slate-500 dark:text-slate-400 mt-4">
-            มีบัญชีแล้ว?{" "}
-            <button type="button" onClick={() => navigate("/login")} className="font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer">
-              เข้าสู่ระบบ
+            {th ? "มีบัญชีแล้ว?" : "Already have an account?"}{" "}
+            <button
+              type="button"
+              onClick={() => navigate("/login")}
+              className="font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+            >
+              {th ? "เข้าสู่ระบบ" : "Sign In"}
             </button>
           </p>
         </div>

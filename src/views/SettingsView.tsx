@@ -4,7 +4,8 @@ import { Language, ThemeOption } from "../types"
 import { useApp } from "../context/AppContext"
 
 export const SettingsView: React.FC = () => {
-  const { t, language, setLanguage, theme, setTheme } = useApp()
+  const { t, language, setLanguage, theme, setTheme, sseConnected, currentUser } = useApp()
+  const th = language === "th"
 
   const langOptions: {
     value: Language
@@ -164,18 +165,34 @@ export const SettingsView: React.FC = () => {
                   {t.systemVersion}
                 </span>
                 <p className="text-sm font-bold text-slate-800 dark:text-slate-200 mt-0.5">
-                  v2.0.0 (Modern Edition)
+                  Ver. 1.0.0 (Samkhok Hospital)
                 </p>
               </div>
 
               <div className="rounded-xl bg-slate-50 dark:bg-slate-800/50 p-3 border border-slate-100 dark:border-slate-800">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                  Real-time Engine
+                  {th ? "สถานะการเชื่อมต่อแบบเรียลไทม์" : "Real-time Engine"}
                 </span>
-                <p className="text-sm font-bold text-emerald-600 dark:text-emerald-400 mt-0.5 flex items-center gap-1.5">
-                  <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-                  <span>Active (SSE Connected)</span>
-                </p>
+                {!currentUser ? (
+                  <p className="text-sm font-bold text-slate-500 dark:text-slate-400 mt-0.5 flex items-center gap-1.5">
+                    <span className="h-2 w-2 rounded-full bg-slate-400" />
+                    <span>{th ? "โหมดผู้เยี่ยมชม" : "Guest Mode"}</span>
+                  </p>
+                ) : sseConnected ? (
+                  <p className="text-sm font-bold text-emerald-600 dark:text-emerald-400 mt-0.5 flex items-center gap-1.5">
+                    <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+                    <span>
+                      {th ? "เชื่อมต่อแล้ว (Real-time)" : "Connected (Real-time)"}
+                    </span>
+                  </p>
+                ) : (
+                  <p className="text-sm font-bold text-amber-600 dark:text-amber-400 mt-0.5 flex items-center gap-1.5">
+                    <span className="h-2 w-2 rounded-full bg-amber-500 animate-pulse" />
+                    <span>
+                      {th ? "กำลังเชื่อมต่อใหม่..." : "Reconnecting..."}
+                    </span>
+                  </p>
+                )}
               </div>
             </div>
           </div>

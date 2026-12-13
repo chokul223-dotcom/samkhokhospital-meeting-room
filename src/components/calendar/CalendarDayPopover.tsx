@@ -1,6 +1,7 @@
 import React, { useRef, useEffect } from "react"
 import { Booking } from "../../types"
 import { Clock, X } from "lucide-react"
+import { useApp } from "../../context/AppContext"
 
 interface CalendarDayPopoverProps {
   date: string
@@ -19,6 +20,8 @@ export const CalendarDayPopover: React.FC<CalendarDayPopoverProps> = ({
   onBookingClick,
   formatHeaderDate,
 }) => {
+  const { language } = useApp()
+  const th = language === "th"
   const popoverRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -53,6 +56,7 @@ export const CalendarDayPopover: React.FC<CalendarDayPopoverProps> = ({
           <button
             type="button"
             onClick={onClose}
+            aria-label={th ? "ปิด" : "Close"}
             className="p-1 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 transition-colors cursor-pointer"
           >
             <X className="h-4 w-4" />
@@ -61,15 +65,21 @@ export const CalendarDayPopover: React.FC<CalendarDayPopoverProps> = ({
         {/* Booking list */}
         <div className="p-3 max-h-[60vh] overflow-y-auto space-y-2 custom-scrollbar">
           <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium mb-2">
-            การจองทั้งหมด {bookings.length} รายการ
+            {th
+              ? `การจองทั้งหมด ${bookings.length} รายการ`
+              : `${bookings.length} ${bookings.length === 1 ? "booking" : "bookings"}`}
           </p>
           {bookings.map((b) => {
             const roomCol = getRoomColor(b.roomId)
 
-            let timeLabel = "ช่วงเวลา"
-            if (b.startTime < "12:00" && b.endTime <= "12:00") timeLabel = "เช้า"
-            else if (b.startTime >= "12:00") timeLabel = "บ่าย"
-            else if (b.startTime < "12:00" && b.endTime > "12:00") timeLabel = "ทั้งวัน"
+            let timeLabel = th ? "ช่วงเวลา" : "Session"
+            if (b.startTime < "12:00" && b.endTime <= "12:00") {
+              timeLabel = th ? "เช้า" : "Morning"
+            } else if (b.startTime >= "12:00") {
+              timeLabel = th ? "บ่าย" : "Afternoon"
+            } else if (b.startTime < "12:00" && b.endTime > "12:00") {
+              timeLabel = th ? "ทั้งวัน" : "All Day"
+            }
 
             return (
               <button
@@ -85,8 +95,13 @@ export const CalendarDayPopover: React.FC<CalendarDayPopoverProps> = ({
                 <div className="flex items-start gap-2">
                   <Clock className="h-3.5 w-3.5 mt-0.5 flex-none opacity-80" />
                   <div className="min-w-0">
-                    <div className="font-bold truncate">{timeLabel} — {b.purpose}</div>
-                    <div className="opacity-75 text-[10px] mt-0.5">{b.startTime} – {b.endTime} น.</div>
+                    <div className="font-bold truncate">
+                      {timeLabel} — {b.purpose}
+                    </div>
+                    <div className="opacity-75 text-[10px] mt-0.5">
+                      {b.startTime} – {b.endTime}
+                      {th ? " น." : ""}
+                    </div>
                   </div>
                 </div>
               </button>
@@ -97,3 +112,4 @@ export const CalendarDayPopover: React.FC<CalendarDayPopoverProps> = ({
     </div>
   )
 }
+export default CalendarDayPopover

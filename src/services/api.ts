@@ -12,6 +12,15 @@ const BASE_URL = (
   import.meta.env.VITE_API_URL || "http://localhost:3001"
 ).replace(/\/$/, "")
 export const API_URL = BASE_URL
+const IS_NGROK = BASE_URL.includes("ngrok")
+
+export function getAuthHeaders(): Record<string, string> {
+  const token = getToken()
+  return {
+    ...(IS_NGROK ? { "ngrok-skip-browser-warning": "true" } : {}),
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  }
+}
 
 function getToken(): string | null {
   return localStorage.getItem("token")
@@ -29,29 +38,30 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     ...options,
     headers: {
       "Content-Type": "application/json",
-      "ngrok-skip-browser-warning": "true",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...getAuthHeaders(),
       ...options.headers,
     },
   })
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: "Unknown error" }))
-    // แจ้ง AppContext ให้ logout เมื่อ token ไม่ถูกต้องหรือหมดอายุ (ไม่รวม offline mock session)
-    // ถ้า token เป็น offline-mock แต่ backend กลับมาแล้ว (401) ให้ logout เพื่อ login ใหม่
+    const err = await res.json().catch(() => ({
+      error:
+        res.status === 413
+          ? "ขนาดข้อมูลหรือไฟล์แนบใหญ่เกินกำหนด"
+          : `HTTP ${res.status}`,
+    }))
     if (res.status === 401 && token === "offline-mock") {
-      localStorage.removeItem("token")
-      localStorage.removeItem("user")
+      logout()
       _onUnauthorized?.()
     }
-    // token จริงที่หมดอายุหรือไม่ถูกต้อง (เฉพาะเมื่อ authMiddleware ปฏิเสธ token)
     const isTokenRejected =
       err.error === "Invalid token" || err.error === "No token provided"
     if (res.status === 401 && token && token !== "offline-mock" && isTokenRejected) {
-      localStorage.removeItem("token")
-      localStorage.removeItem("user")
+      logout()
       _onUnauthorized?.()
     }
-    throw new Error(err.error || `HTTP ${res.status}`)
+    const errorObj = new Error(err.error || `HTTP ${res.status}`) as Error & { status?: number }
+    errorObj.status = res.status
+    throw errorObj
   }
   return res.json()
 }
@@ -61,13 +71,14 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 export async function login(
   email: string,
   password: string,
+  rememberMe: boolean = false,
 ): Promise<LoginResponse> {
   const trustedDeviceToken = localStorage.getItem("trustedDeviceToken")
   const data = await request<LoginResponse>("/api/auth/login", {
     method: "POST",
-    body: JSON.stringify({ email, password, trustedDeviceToken }),
+    body: JSON.stringify({ email, password, trustedDeviceToken, rememberMe }),
   })
-  
+
   if (data.require2FA) {
     return data
   }
@@ -77,6 +88,24 @@ export async function login(
     localStorage.setItem("user", JSON.stringify(data.user))
   }
   return data
+}
+
+export async function resend2FA(
+  userId: string,
+): Promise<{ success: boolean; message: string }> {
+  return request("/api/auth/resend-2fa", {
+    method: "POST",
+    body: JSON.stringify({ userId }),
+  })
+}
+
+export async function forgotPassword(
+  email: string,
+): Promise<{ success: boolean; message: string }> {
+  return request("/api/auth/forgot-password", {
+    method: "POST",
+    body: JSON.stringify({ email }),
+  })
 }
 
 export async function verify2FA(
@@ -108,6 +137,7 @@ export async function register(data: { email: string; username?: string; passwor
 export function logout() {
   localStorage.removeItem("token")
   localStorage.removeItem("user")
+  localStorage.removeItem("trustedDeviceToken")
 }
 
 export function getSavedUser(): User | null {
@@ -133,7 +163,7 @@ export async function fetchRooms(): Promise<Room[]> {
 
 export async function fetchPublicRooms(): Promise<Room[]> {
   const res = await fetch(`${BASE_URL}/api/rooms/public`, {
-    headers: { "ngrok-skip-browser-warning": "true" },
+    headers: IS_NGROK ? { "ngrok-skip-browser-warning": "true" } : {},
   })
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   const data = await res.json()
@@ -187,7 +217,7 @@ export async function fetchBookings(): Promise<Booking[]> {
 
 export async function fetchPublicBookings(): Promise<Booking[]> {
   const res = await fetch(`${BASE_URL}/api/bookings/public`, {
-    headers: { "ngrok-skip-browser-warning": "true" },
+    headers: IS_NGROK ? { "ngrok-skip-browser-warning": "true" } : {},
   })
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   return res.json()
@@ -252,14 +282,10 @@ export async function fetchBookingAttachmentBlob(
   attachmentId: string,
   mode: "view" | "download" = "download",
 ): Promise<{ blob: Blob; mimeType: string }> {
-  const token = getToken()
   const res = await fetch(
     `${BASE_URL}/api/bookings/${encodeURIComponent(bookingId)}/attachments/${encodeURIComponent(attachmentId)}?mode=${mode}`,
     {
-      headers: {
-        "ngrok-skip-browser-warning": "true",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
+      headers: getAuthHeaders(),
     },
   )
   if (!res.ok) {
@@ -322,6 +348,7 @@ export async function updateUser(
     username?: string
     email?: string
     password?: string
+    currentPassword?: string
     position?: string
     gender?: string
     phone?: string
@@ -347,11 +374,19 @@ export async function verifyPassword(id: string, password: string): Promise<{ su
   })
 }
 
-export async function changePassword(id: string, oldPassword?: string, password?: string): Promise<{ success: boolean }> {
-  return request<{ success: boolean }>(`/api/users/${id}/password`, {
+export async function changePassword(
+  id: string,
+  oldPassword?: string,
+  password?: string,
+): Promise<{ success: boolean; token?: string }> {
+  const res = await request<{ success: boolean; token?: string }>(`/api/users/${id}/password`, {
     method: "PATCH",
     body: JSON.stringify({ oldPassword, password }),
   })
+  if (res.token) {
+    localStorage.setItem("token", res.token)
+  }
+  return res
 }
 
 export async function sendPasswordReset(userId: string): Promise<{ success: boolean; message: string; dev_token?: string; reset_link?: string }> {

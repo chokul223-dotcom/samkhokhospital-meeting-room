@@ -136,8 +136,16 @@ export const EvaluationResultsView: React.FC = () => {
               icon={<MessageSquareText className="h-5 w-5" />}
               tone="from-fuchsia-500 to-pink-600"
               label={isTh ? "ข้อเสนอแนะ" : "Suggestions"}
-              value={data.suggestions.length.toLocaleString()}
-              sub={isTh ? "รายการล่าสุด" : "latest"}
+              value={(data.totalSuggestions ?? data.suggestions.length).toLocaleString()}
+              sub={
+                (data.totalSuggestions ?? data.suggestions.length) > data.suggestions.length
+                  ? isTh
+                    ? `ทั้งหมด (แสดงล่าสุด ${data.suggestions.length})`
+                    : `total (showing latest ${data.suggestions.length})`
+                  : isTh
+                    ? "รายการทั้งหมด"
+                    : "total"
+              }
             />
           </div>
 

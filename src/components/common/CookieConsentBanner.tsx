@@ -19,7 +19,8 @@ import { useApp } from "../../context/AppContext"
 import { CookieConsentPreferences } from "../../types"
 import { PrivacyPolicyModal } from "../modals/PrivacyPolicyModal"
 
-const STORAGE_KEY = "kcmh_cookie_consent"
+const STORAGE_KEY = "samkhok_cookie_consent"
+const LEGACY_STORAGE_KEY = "kcmh_cookie_consent"
 
 const getDefaultPreferences = (): CookieConsentPreferences => ({
   necessary: true,
@@ -30,10 +31,17 @@ const getDefaultPreferences = (): CookieConsentPreferences => ({
 
 const loadPreferences = (): CookieConsentPreferences => {
   try {
-    const stored = localStorage.getItem(STORAGE_KEY)
+    const stored =
+      localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_STORAGE_KEY)
     if (stored) {
       const parsed = JSON.parse(stored)
-      if (parsed.hasAnswered) return parsed
+      if (parsed.hasAnswered) {
+        if (!localStorage.getItem(STORAGE_KEY)) {
+          localStorage.setItem(STORAGE_KEY, stored)
+          localStorage.removeItem(LEGACY_STORAGE_KEY)
+        }
+        return parsed
+      }
     }
   } catch {}
   return getDefaultPreferences()
@@ -63,6 +71,14 @@ const CookieSettingsModal: React.FC<CookieSettingsModalProps> = ({
   const [functional, setFunctional] = useState(initialPrefs.functional)
   const [analytics, setAnalytics] = useState(initialPrefs.analytics)
   const [expandedSection, setExpandedSection] = useState<string | null>(null)
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose()
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [onClose])
 
   const toggleSection = (section: string) =>
     setExpandedSection(expandedSection === section ? null : section)
@@ -347,9 +363,7 @@ export const CookieConsentBanner: React.FC = () => {
       <button
         type="button"
         onClick={() => {
-          setShowBanner(true)
-          // Re-allow editing
-          setPreferences((p) => ({ ...p, hasAnswered: false }))
+          setShowSettings(true)
         }}
         title={language === "th" ? "ตั้งค่าคุกกี้" : "Cookie Settings"}
         className="fixed bottom-4 right-4 z-50 flex h-11 w-11 items-center justify-center rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-xl shadow-slate-900/10 dark:shadow-black/30 text-amber-600 dark:text-amber-400 hover:scale-110 active:scale-95 transition-all cursor-pointer group"

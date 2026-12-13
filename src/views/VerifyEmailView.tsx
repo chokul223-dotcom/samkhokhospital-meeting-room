@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from "react"
 import { CheckCircle, XCircle, Loader2 } from "lucide-react"
+import { useApp } from "../context/AppContext"
 import * as api from "../services/api"
 
 interface VerifyEmailViewProps {
@@ -8,8 +9,13 @@ interface VerifyEmailViewProps {
 }
 
 export const VerifyEmailView: React.FC<VerifyEmailViewProps> = ({ token, onDone }) => {
+  const { language, refreshData } = useApp()
+  const th = language === "th"
+
   const [status, setStatus] = useState<"loading" | "success" | "error">("loading")
-  const [message, setMessage] = useState("กำลังตรวจสอบลิงก์...")
+  const [message, setMessage] = useState(
+    th ? "กำลังตรวจสอบลิงก์..." : "Verifying your email link...",
+  )
   const calledRef = useRef(false)
   const onDoneRef = useRef(onDone)
   useEffect(() => {
@@ -23,23 +29,27 @@ export const VerifyEmailView: React.FC<VerifyEmailViewProps> = ({ token, onDone 
     const verify = async () => {
       try {
         const res = await api.verifyEmail(token)
-        try {
-          const saved = localStorage.getItem("user")
-          if (saved) {
-            const parsed = JSON.parse(saved)
-            localStorage.setItem("user", JSON.stringify({ ...parsed, emailVerified: true }))
-          }
-        } catch {}
+        // Refresh authoritative user state from server instead of mutating localStorage blindly
+        await refreshData().catch(() => {})
         setStatus("success")
-        setMessage(res.message || "ยืนยันอีเมลสำเร็จ")
+        setMessage(
+          th
+            ? res.message || "ยืนยันอีเมลสำเร็จ"
+            : "Your email address has been verified successfully.",
+        )
         setTimeout(() => onDoneRef.current(), 3000)
       } catch (err: any) {
         setStatus("error")
-        setMessage(err.message || "ลิงก์ยืนยันอีเมลไม่ถูกต้องหรือหมดอายุแล้ว")
+        setMessage(
+          err.message ||
+            (th
+              ? "ลิงก์ยืนยันอีเมลไม่ถูกต้องหรือหมดอายุแล้ว"
+              : "Verification link is invalid or has expired."),
+        )
       }
     }
     verify()
-  }, [token])
+  }, [token, refreshData, th])
 
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4 animate-in fade-in">
@@ -49,23 +59,21 @@ export const VerifyEmailView: React.FC<VerifyEmailViewProps> = ({ token, onDone 
           {status === "success" && <CheckCircle className="h-8 w-8 text-emerald-500" />}
           {status === "error" && <XCircle className="h-8 w-8 text-rose-500" />}
         </div>
-        
+
         <h2 className="text-xl font-black text-slate-900 dark:text-white mb-2">
-          {status === "loading" && "กำลังตรวจสอบ..."}
-          {status === "success" && "ยืนยันอีเมลสำเร็จ!"}
-          {status === "error" && "เกิดข้อผิดพลาด"}
+          {status === "loading" && (th ? "กำลังตรวจสอบ..." : "Verifying...")}
+          {status === "success" && (th ? "ยืนยันอีเมลสำเร็จ!" : "Email Verified!")}
+          {status === "error" && (th ? "เกิดข้อผิดพลาด" : "Verification Failed")}
         </h2>
-        
-        <p className="text-sm text-slate-500 dark:text-slate-400 mb-6">
-          {message}
-        </p>
-        
+
+        <p className="text-sm text-slate-500 dark:text-slate-400 mb-6">{message}</p>
+
         {status !== "loading" && (
           <button
             onClick={onDone}
             className="w-full rounded-2xl bg-blue-600 hover:bg-blue-700 py-3 text-sm font-bold text-white transition-all cursor-pointer shadow-lg shadow-blue-600/30"
           >
-            ดำเนินการต่อ
+            {th ? "ดำเนินการต่อ" : "Continue"}
           </button>
         )}
       </div>

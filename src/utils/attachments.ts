@@ -1,7 +1,8 @@
 import { BookingAttachmentUpload } from "../types"
 
 export const MAX_ATTACHMENTS = 5
-export const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024 // 8 MB
+export const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024 // 8 MB per file
+export const MAX_TOTAL_ATTACHMENT_BYTES = 15 * 1024 * 1024 // 15 MB total per booking
 export const ACCEPTED_ATTACHMENT_ATTR =
   ".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.jpg,.jpeg,.png,.webp"
 
@@ -95,11 +96,13 @@ export async function readFilesAsUploads(
   fileList: FileList | File[],
   currentCount: number,
   language: "th" | "en",
+  currentTotalBytes: number = 0,
 ): Promise<{ uploads: BookingAttachmentUpload[]; errors: string[] }> {
   const files = Array.from(fileList)
   const uploads: BookingAttachmentUpload[] = []
   const errors: string[] = []
   let total = currentCount
+  let accumulatedBytes = currentTotalBytes
 
   for (const file of files) {
     if (total >= MAX_ATTACHMENTS) {
@@ -130,6 +133,15 @@ export async function readFilesAsUploads(
       continue
     }
 
+    if (accumulatedBytes + file.size > MAX_TOTAL_ATTACHMENT_BYTES) {
+      errors.push(
+        language === "th"
+          ? "ขนาดไฟล์แนบรวมทั้งหมดต้องไม่เกิน 15 MB ต่อการจอง"
+          : "Total attachment size cannot exceed 15 MB per booking",
+      )
+      continue
+    }
+
     const base64 = await readFileAsBase64(file)
     uploads.push({
       name: file.name,
@@ -138,6 +150,7 @@ export async function readFilesAsUploads(
       data: base64,
     })
     total++
+    accumulatedBytes += file.size
   }
 
   return { uploads, errors }

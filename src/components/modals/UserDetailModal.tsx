@@ -1,4 +1,4 @@
-import React, { useState } from "react"
+import React, { useState, useEffect } from "react"
 import {
   X,
   User as UserIcon,
@@ -38,24 +38,48 @@ export const UserDetailModal: React.FC<UserDetailModalProps> = ({
 }) => {
   const { language, showToast } = useApp()
   const [resetting, setResetting] = useState(false)
+  const [confirmReset, setConfirmReset] = useState(false)
   const [approving, setApproving] = useState(false)
   const [selectedDept, setSelectedDept] = useState<string>("กลุ่มงานการพยาบาล")
   const [customDept, setCustomDept] = useState<string>("")
   const [deptError, setDeptError] = useState<string>("")
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose()
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [onClose])
+
   if (!user) return null
 
   const handleResetPassword = async () => {
-    if (!confirm(language === "th" ? `ยืนยันการส่งอีเมลรีเซ็ตรหัสผ่านให้ ${user.name}?` : `Send password reset email to ${user.name}?`)) return
+    if (!confirmReset) {
+      setConfirmReset(true)
+      return
+    }
     setResetting(true)
     try {
       const res = await api.sendPasswordReset(user.id)
-      showToast(language === "th" ? "ส่งอีเมลรีเซ็ตรหัสผ่านสำเร็จ" : "Password reset email sent")
-      if (res.dev_token) {
+      showToast(
+        language === "th"
+          ? "ส่งอีเมลรีเซ็ตรหัสผ่านสำเร็จ"
+          : "Password reset email sent",
+        "success",
+      )
+      setConfirmReset(false)
+      if (import.meta.env.DEV && res.dev_token && res.reset_link) {
         console.log("DEV RESET LINK:", res.reset_link)
       }
     } catch (err: any) {
-      showToast(language === "th" ? "เกิดข้อผิดพลาดในการส่งอีเมล" : "Failed to send email")
+      showToast(
+        err?.message ||
+          (language === "th"
+            ? "เกิดข้อผิดพลาดในการส่งอีเมล"
+            : "Failed to send email"),
+        "error",
+      )
     } finally {
       setResetting(false)
     }
@@ -229,13 +253,12 @@ export const UserDetailModal: React.FC<UserDetailModalProps> = ({
                   {formatUserName(user, language)}
                 </h4>
                 <span
-                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                    isAdmin
+                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${isAdmin
                       ? "bg-blue-100 dark:bg-blue-950/80 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800"
                       : isPending
                         ? "bg-amber-100 dark:bg-amber-950/80 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800"
                         : "bg-emerald-100 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800"
-                  }`}
+                    }`}
                 >
                   {isAdmin ? (
                     <ShieldCheck className="h-3 w-3" />
@@ -413,15 +436,43 @@ export const UserDetailModal: React.FC<UserDetailModalProps> = ({
           </button>
 
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              disabled={resetting}
-              onClick={handleResetPassword}
-              className="flex items-center gap-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 px-3 sm:px-4 py-2 sm:py-2.5 text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
-            >
-              {resetting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <KeyRound className="h-3.5 w-3.5" />}
-              <span>{language === "th" ? "รีเซ็ตรหัสผ่าน" : "Reset Pass"}</span>
-            </button>
+            {confirmReset ? (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={resetting}
+                  onClick={() => setConfirmReset(false)}
+                  className="rounded-xl border border-slate-200 dark:border-slate-700 px-2.5 py-2 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  {language === "th" ? "ยกเลิก" : "Cancel"}
+                </button>
+                <button
+                  type="button"
+                  disabled={resetting}
+                  onClick={handleResetPassword}
+                  className="flex items-center gap-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white px-3 py-2 text-xs font-bold shadow-xs transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {resetting ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <KeyRound className="h-3.5 w-3.5" />
+                  )}
+                  <span>
+                    {language === "th" ? "ยืนยันส่งอีเมล" : "Confirm Reset"}
+                  </span>
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={resetting}
+                onClick={handleResetPassword}
+                className="flex items-center gap-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 px-3 sm:px-4 py-2 sm:py-2.5 text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <KeyRound className="h-3.5 w-3.5" />
+                <span>{language === "th" ? "รีเซ็ตรหัสผ่าน" : "Reset Pass"}</span>
+              </button>
+            )}
 
             {onEditUser && (
               <button
