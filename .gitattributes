@@ -1,0 +1,2 @@
+# Keep binary media assets in public/ untouched by Git line-ending normalization
+public/** -filter -diff -merge -text
